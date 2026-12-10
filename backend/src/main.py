@@ -201,6 +201,9 @@ async def startup_event() -> None:
     if settings.runner_health_check_enabled:
         from src.services.runner_environment_service import get_health_monitor
         get_health_monitor().start()
+    from src.services.notification_service import notification_loop, webhook_enabled
+    if webhook_enabled():
+        app.state.notification_task = asyncio.create_task(notification_loop())
     asyncio.create_task(_cleanup_execution_artifacts())
 
 
@@ -209,6 +212,11 @@ async def shutdown_event() -> None:
     from src.execution.worker import get_worker
     from src.scheduling.runner import get_schedule_runner
     from src.services.runner_environment_service import get_health_monitor
+    notification_task = getattr(app.state, "notification_task", None)
+    if notification_task is not None:
+        notification_task.cancel()
+        await asyncio.gather(notification_task, return_exceptions=True)
+        app.state.notification_task = None
     await get_health_monitor().stop()
     await get_schedule_runner().stop()
     await get_worker().stop()
@@ -239,8 +247,10 @@ from src.api.admin import router as admin_router  # noqa: E402
 from src.api.cases import router as cases_router  # noqa: E402
 from src.api.checklists import router as checklists_router  # noqa: E402
 from src.api.db_connections import router as db_connections_router  # noqa: E402
+from src.api.db_test_data import router as db_test_data_router  # noqa: E402
 from src.api.executions import router as executions_router  # noqa: E402
 from src.api.media import router as media_router  # noqa: E402
+from src.api.notifications import router as notifications_router  # noqa: E402
 from src.api.llm_models import router as llm_models_router  # noqa: E402
 from src.api.schedules import router as schedules_router  # noqa: E402
 from src.api.dashboard import router as dashboard_router  # noqa: E402
@@ -253,8 +263,10 @@ app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(cases_router, prefix="/api/v1")
 app.include_router(checklists_router, prefix="/api/v1")
 app.include_router(db_connections_router, prefix="/api/v1")
+app.include_router(db_test_data_router, prefix="/api/v1")
 app.include_router(executions_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
+app.include_router(notifications_router, prefix="/api/v1")
 app.include_router(llm_models_router, prefix="/api/v1")
 app.include_router(schedules_router, prefix="/api/v1")
 app.include_router(internal_router, prefix="/api/v1")

@@ -25,6 +25,7 @@ class TestCase(Base, TimestampMixin):
     main_steps: Mapped[str] = mapped_column(Text, nullable=False)
     system_category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     tags: Mapped[Optional[list]] = mapped_column(JSON, nullable=True, default=list)
+    db_test_data: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True), nullable=True)
     # 預設執行環境（spec 005）；null 表示原本的環境被刪除、需要重新選擇
     runner_environment_id: Mapped[Optional[str]] = mapped_column(
         String(36), nullable=True, default="builtin-linux", server_default="builtin-linux"

@@ -10,6 +10,7 @@ from src.api.schemas import SuccessResponse
 from src.core.database import get_db
 from src.core.dependencies import get_current_user, require_admin, require_editor_or_above
 from src.models.runner_environment import BUILTIN_ENVIRONMENT_ID, KIND_LINUX, RunnerEnvironment
+from src.services.deployment_readiness import inspect_deployment, run_deployment_smoke
 from src.services.runner_environment_service import (
     BUILTIN_ENVIRONMENT_NAME,
     BUILTIN_TARGET,
@@ -54,6 +55,15 @@ class EnvironmentResponse(BaseModel):
 class EnvironmentListResponse(BaseModel):
     items: list[EnvironmentResponse]
     total: int
+
+
+class DeploymentReadinessResponse(BaseModel):
+    runner_status: str
+    runner_compatible: bool
+    reports_writable: bool
+    target_configured: bool
+    ready: bool
+    smoke_status: str | None = None
 
 
 def _builtin() -> dict:
@@ -146,3 +156,13 @@ async def check_environment(environment_id: str, db: AsyncSession = Depends(get_
     except EnvironmentUnavailable:
         mark_unauthorized(row.id)
     return _serialize(row, is_admin)
+
+
+@router.post("/{environment_id}/readiness", response_model=DeploymentReadinessResponse,
+             dependencies=[Depends(require_admin)])
+async def check_deployment_readiness(environment_id: str, smoke: bool = False, db: AsyncSession = Depends(get_db)):
+    try:
+        target = await RunnerEnvironmentService(db).resolve(environment_id)
+    except EnvironmentUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await (run_deployment_smoke(target) if smoke else inspect_deployment(target))

@@ -114,7 +114,7 @@ async def check_health(target: RunnerTarget) -> dict:
         body = resp.json() if resp.status_code == 200 else {}
     except (httpx.HTTPError, ValueError):
         body = None
-    if not body or body.get("status") != "ok":
+    if not isinstance(body, dict) or body.get("status") != "ok":
         status = STATUS_OFFLINE
     elif body.get("authorized") is False or not token:
         status = STATUS_UNAUTHORIZED
@@ -125,6 +125,9 @@ async def check_health(target: RunnerTarget) -> dict:
     else:
         status = STATUS_ONLINE
     result = {"status": status, "checked_at": now}
+    if isinstance(body, dict) and body.get("authorized") is True:
+        result["platform"] = body.get("platform")
+        result["case_variables"] = body.get("case_variables") is True
     _health[target.id] = result
     return result
 

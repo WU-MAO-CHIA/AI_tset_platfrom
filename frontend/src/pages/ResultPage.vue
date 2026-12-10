@@ -39,7 +39,18 @@
           <tbody>
             <tr v-for="cr in caseResults" :key="cr.id" :class="`row-${cr.status}`">
               <td>{{ cr.case_number }}</td>
-              <td>{{ cr.case_name }}</td>
+              <td>
+                {{ cr.case_name }}
+                <details v-if="cr.data_iterations?.length">
+                  <summary>{{ cr.data_iterations.length }} 筆動態測資</summary>
+                  <ul>
+                    <li v-for="row in cr.data_iterations" :key="row.row_number">
+                      第 {{ row.row_number }} 筆 · {{ statusLabel(row.status) }} · {{ row.elapsed_ms }} ms
+                      <a v-if="row.report_path" :href="iterationReportUrl(row.report_path)" target="_blank" rel="noopener">報告</a>
+                    </li>
+                  </ul>
+                </details>
+              </td>
               <td data-testid="result-env">{{ cr.runner_environment_name || '-' }}</td>
               <td>{{ statusLabel(cr.status) }}</td>
               <td>{{ cr.elapsed_ms ?? '-' }}</td>
@@ -106,6 +117,11 @@ const rfReportPrefix = computed(() => {
 })
 
 const executionId = computed(() => route.params.id as string)
+
+function iterationReportUrl(path: string): string {
+  const filename = path.split('/').map(encodeURIComponent).join('/')
+  return `/api/v1/executions/${encodeURIComponent(executionId.value)}/rf-report/${filename}`
+}
 
 let evtSource: EventSource | null = null
 

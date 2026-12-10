@@ -38,9 +38,10 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="230">
+        <ElTableColumn label="操作" width="300">
           <template #default="{ row }">
             <ElButton link :data-testid="`btn-check-${row.id}`" @click="onCheck(row)">重新檢查</ElButton>
+            <ElButton v-if="row.enabled" link @click="openReadiness(row)">部署健檢</ElButton>
             <template v-if="!row.is_builtin">
               <ElButton link :data-testid="`btn-edit-${row.id}`" @click="openEdit(row)">編輯</ElButton>
               <ElButton link type="danger" :data-testid="`btn-delete-${row.id}`" @click="onDelete(row)">刪除</ElButton>
@@ -48,6 +49,22 @@
           </template>
         </ElTableColumn>
       </ElTable>
+
+      <ElDialog v-model="readinessOpen" :title="`部署健檢 · ${readinessTarget?.name || ''}`" width="480px">
+        <p v-if="readinessLoading" role="status">正在檢查執行環境…</p>
+        <p v-if="readinessError" role="alert" class="error-text">{{ readinessError }}</p>
+        <dl v-if="readiness">
+          <dt>Runner 狀態</dt><dd>{{ STATUS_LABEL[readiness.runner_status] }}</dd>
+          <dt>Runner 相容性</dt><dd>{{ readiness.runner_compatible ? '相容' : '無法確認，請核對平台及 Runner 版本' }}</dd>
+          <dt>報告目錄</dt><dd>{{ readiness.reports_writable ? '可寫入' : '無法寫入' }}</dd>
+          <dt>受測端點</dt><dd>{{ readiness.target_configured ? '首跑時檢查 TCP 連線' : '未設定，首跑僅確認 Robot Framework' }}</dd>
+          <dt v-if="readiness.smoke_status">首跑結果</dt>
+          <dd v-if="readiness.smoke_status">{{ smokeLabels[readiness.smoke_status] || readiness.smoke_status }}</dd>
+        </dl>
+        <template #footer>
+          <ElButton :loading="readinessLoading" :disabled="!readiness?.ready" type="primary" @click="loadReadiness(true)">執行首跑驗收</ElButton>
+        </template>
+      </ElDialog>
 
       <ElDialog v-model="dialogOpen" :title="editingId ? '編輯執行環境' : '新增執行環境'" width="480px">
         <ElForm label-position="top" @submit.prevent>
@@ -108,13 +125,40 @@ import 'element-plus/es/components/tag/style/css'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
 import { confirmAction } from '../composables/useConfirm'
 import {
-  KIND_LABEL, STATUS_LABEL, checkEnvironment, createEnvironment, deleteEnvironment, listEnvironments,
-  updateEnvironment, type EnvironmentKind, type EnvironmentStatus, type RunnerEnvironment,
+  KIND_LABEL, STATUS_LABEL, checkDeploymentReadiness, checkEnvironment, createEnvironment, deleteEnvironment, listEnvironments,
+  updateEnvironment, type DeploymentReadiness, type EnvironmentKind, type EnvironmentStatus, type RunnerEnvironment,
 } from '../services/runnerEnvironmentApi'
 
 const environments = ref<RunnerEnvironment[]>([])
 const loading = ref(false)
 const errorMsg = ref('')
+const readinessOpen = ref(false)
+const readinessLoading = ref(false)
+const readinessTarget = ref<RunnerEnvironment | null>(null)
+const readiness = ref<DeploymentReadiness | null>(null)
+const readinessError = ref('')
+const smokeLabels: Record<string, string> = { passed: '通過', failed: '未通過', error: '執行錯誤', timeout: '逾時', blocked: '環境尚未就緒' }
+
+async function openReadiness(row: unknown) {
+  if (readinessLoading.value) return
+  readinessTarget.value = row as RunnerEnvironment
+  readiness.value = null
+  readinessOpen.value = true
+  await loadReadiness()
+}
+
+async function loadReadiness(smoke = false) {
+  if (!readinessTarget.value || readinessLoading.value) return
+  readinessLoading.value = true
+  readinessError.value = ''
+  try {
+    readiness.value = await checkDeploymentReadiness(readinessTarget.value.id, smoke)
+  } catch {
+    readinessError.value = '無法取得部署健檢結果'
+  } finally {
+    readinessLoading.value = false
+  }
+}
 
 const dialogOpen = ref(false)
 const editingId = ref<string | null>(null)

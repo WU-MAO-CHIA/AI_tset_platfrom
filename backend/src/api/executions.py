@@ -58,6 +58,13 @@ class ExecutionMediaItem(BaseModel):
     step_index: Optional[int] = None
 
 
+class DataIterationItem(BaseModel):
+    row_number: int
+    status: str
+    elapsed_ms: int
+    report_path: str | None = None
+
+
 class CaseResultItem(BaseModel):
     id: str
     test_case_id: str
@@ -67,6 +74,7 @@ class CaseResultItem(BaseModel):
     elapsed_ms: Optional[int] = None
     failure_message: Optional[str] = None
     runner_environment_name: Optional[str] = None
+    data_iterations: list[DataIterationItem] | None = None
     media: list[ExecutionMediaItem]
 
 
@@ -162,6 +170,10 @@ async def cancel_execution(execution_id: str, db: AsyncSession = Depends(get_db)
     ))
     # 後面排隊的執行往前移一位
     await emit_queue_positions(db)
+    from src.services.notification_service import enqueue_execution_notice
+
+    record = await db.get(ExecutionRecord, execution_id, populate_existing=True)
+    await enqueue_execution_notice(db, record)
     await db.commit()
     return await get_execution(execution_id, db)
 
@@ -199,6 +211,7 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
             "elapsed_ms": cr.elapsed_ms,
             "failure_message": cr.failure_message,
             "runner_environment_name": cr.runner_environment_name,
+            "data_iterations": cr.data_iterations,
             "media": media_items,
         })
 

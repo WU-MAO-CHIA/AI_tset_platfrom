@@ -161,6 +161,7 @@
         <p v-if="activeModelSaved" class="success-msg">✅ 已切換為 {{ activeModel }}</p>
       </div>
     </section>
+    <NotificationHistory v-if="activeTab === 'notifications'" class="tab-content" />
   </div>
 </template>
 
@@ -170,11 +171,13 @@ import * as adminApi from '../services/adminApi'
 import type { UserRecord, SystemCategory, LlmModel } from '../services/adminApi'
 import { confirmAction } from '../composables/useConfirm'
 import { formatDate } from '../utils/format'
+import NotificationHistory from '../components/NotificationHistory.vue'
 
 const tabs = [
   { key: 'users', label: '帳號管理' },
   { key: 'categories', label: '系統別管理' },
   { key: 'llm', label: 'LLM API Keys' },
+  { key: 'notifications', label: '執行通知' },
 ]
 const activeTab = ref('users')
 

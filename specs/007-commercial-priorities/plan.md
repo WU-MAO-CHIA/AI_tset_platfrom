@@ -1,0 +1,13 @@
+# 首波實作與交付
+
+1. 以可空欄位保留既有案例與執行結果，透過 Alembic 新增測資綁定和通知佇列。
+2. 沿用 Robot Framework 變數檔與 Runner，讓同一測試的各列獨立輸出報告。
+3. 清單寫入終態時一併寫入通知佇列，交由背景任務投遞。
+4. 部署健檢重用已登記的 Runner，透過固定腳本驗收環境。
+
+## 啟用與使用
+
+- 升級服務時，從 `backend/` 使用專案虛擬環境執行 `python -m alembic upgrade head`，再啟動服務。
+- 在「資料庫連線」登記已存在的外部 SQLite 檔案。從案例詳細頁填入 SQL 和欄位對應，例如 `case_input` 對應 `CASE_INPUT`，並在 `.robot` 以 `${CASE_INPUT}` 讀取。使用 `ORDER BY` 固定資料列順序。查詢筆數須介於 1 筆與設定上限之間，最多 30 筆。結果頁展開「動態測資」可逐筆檢查。
+- 設定 `NOTIFICATION_WEBHOOK_URL` 並重啟後端。通知預設涵蓋清單失敗、錯誤、中斷與 Runner 新發生的離線、桌面鎖定。`NOTIFICATION_PUBLIC_BASE_URL` 用於產生前端結果連結。設定 `NOTIFICATION_WEBHOOK_SECRET` 時，接收端可驗證 `X-Autotest-Signature` 中以原始請求內容計算的 HMAC-SHA256。用 `Idempotency-Key` 去除重複投遞。「管理後台 → 執行通知」可查閱紀錄和重試失敗通知。
+- 管理員可在「執行環境 → 部署健檢」執行首跑。若設定 `DEPLOYMENT_SMOKE_URL`，首跑會從 Runner 檢查受測端點 TCP 連線。

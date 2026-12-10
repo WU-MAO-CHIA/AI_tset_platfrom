@@ -19,6 +19,7 @@ export interface CaseResultItem {
   test_case_id: string
   case_number: string
   case_name: string
+  data_iterations?: Array<{ row_number: number; status: string; elapsed_ms: number; report_path: string | null }> | null
   status: string
   elapsed_ms: number | null
   failure_message: string | null

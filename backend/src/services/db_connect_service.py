@@ -1,6 +1,8 @@
 import asyncio
 import re
+import sqlite3
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -148,6 +150,38 @@ class DBConnectionService:
 
     async def execute_query(self, connection_string: str, sql: str, timeout: int = 10) -> dict[str, Any]:
         return await asyncio.to_thread(self._execute_query, connection_string, sql, timeout)
+
+    async def fetch_test_rows(self, connection_string: str, sql: str, row_limit: int) -> dict[str, Any]:
+        return await asyncio.to_thread(self._fetch_test_rows, connection_string, sql, row_limit)
+
+    def _fetch_test_rows(self, connection_string: str, sql: str, row_limit: int) -> dict[str, Any]:
+        _validate_sqlite_only(connection_string)
+        _validate_select_only(sql)
+        database = make_url(connection_string).database
+        if not database or database == ":memory:":
+            raise ValueError("動態測資需要已存在的 SQLite 檔案")
+        path = Path(database).resolve()
+        deadline = monotonic() + 5
+        try:
+            connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)
+            try:
+                connection.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+                if hasattr(connection, "setlimit"):
+                    connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
+                cursor = connection.execute(sql)
+                columns = [item[0] for item in cursor.description or ()]
+                if not columns or len(set(columns)) != len(columns):
+                    raise ValueError("查詢必須回傳名稱唯一的欄位")
+                rows = cursor.fetchmany(row_limit + 1)
+            finally:
+                connection.close()
+        except sqlite3.Error as exc:
+            raise ValueError("動態測資查詢失敗或逾時") from exc
+        if not rows:
+            raise ValueError("動態測資查詢沒有回傳任何資料")
+        if len(rows) > row_limit:
+            raise ValueError(f"動態測資超過 {row_limit} 筆，請縮小查詢範圍")
+        return {"columns": columns, "rows": [dict(zip(columns, row)) for row in rows]}
 
     def _execute_query(self, connection_string: str, sql: str, timeout: int) -> dict[str, Any]:
         if not connection_string:

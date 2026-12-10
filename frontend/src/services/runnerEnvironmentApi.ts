@@ -66,6 +66,22 @@ export async function checkEnvironment(id: string): Promise<RunnerEnvironment> {
   return res.data
 }
 
+export interface DeploymentReadiness {
+  runner_status: EnvironmentStatus
+  runner_compatible: boolean
+  reports_writable: boolean
+  target_configured: boolean
+  ready: boolean
+  smoke_status: string | null
+}
+
+export async function checkDeploymentReadiness(id: string, smoke = false): Promise<DeploymentReadiness> {
+  const { data } = await apiClient.post<DeploymentReadiness>(
+    `/runner-environments/${encodeURIComponent(id)}/readiness`, null, { params: { smoke } },
+  )
+  return data
+}
+
 export function kindOf(environments: RunnerEnvironment[], id: string | null | undefined): EnvironmentKind | null {
   return environments.find((e) => e.id === id)?.kind ?? null
 }
