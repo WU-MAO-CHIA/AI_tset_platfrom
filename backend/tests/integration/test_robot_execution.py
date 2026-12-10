@@ -162,6 +162,82 @@ class TestChecklistDBScriptAndVariableInjection:
         assert not (case_report / "case_variables.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("runner_outcome", "expected_statuses"),
+    [
+        ("unreachable", ["error", "error", "skipped"]),
+        ("partial", ["passed", "error", "skipped"]),
+        ("timeout", ["timeout", "timeout", "skipped"]),
+    ],
+)
+async def test_parallel_checklist_records_every_case_without_complete_pabot_output(
+    isolated_app, monkeypatch, runner_outcome, expected_statuses,
+):
+    from sqlalchemy import select
+    from src.execution.events import fetch_events_after
+    from src.models.case_result import CaseResult
+    from src.models.execution_record import ExecutionRecord
+    from src.models.robot_script import RobotScript
+    from src.models.test_case import TestCase
+    from src.models.test_checklist import TestChecklist
+    from src.services import execution_service
+
+    async with isolated_app() as session:
+        cases = [
+            TestCase(case_number=f"PABOT-{i}", name=f"Case {i}", main_steps="Run", created_by="admin", version=i)
+            for i in (3, 4, 5)
+        ]
+        checklist = TestChecklist(name="Pabot failure", created_by="admin")
+        session.add_all([*cases, checklist])
+        await session.flush()
+        session.add_all([
+            RobotScript(test_case_id=case.id, rf_code="*** Test Cases ***\nRun\n    No Operation\n")
+            for case in cases[:2]
+        ])
+        record = ExecutionRecord(checklist_id=checklist.id, execution_type="checklist", status="running")
+        session.add(record)
+        await session.commit()
+        execution_id = record.id
+        case_ids = [case.id for case in cases]
+
+    async def run_job(workdir, tool, tests, outputdir, **_kwargs):
+        assert tool == "pabot"
+        assert tests == ["robot_scripts/PABOT-3.robot", "robot_scripts/PABOT-4.robot"]
+        if runner_outcome == "unreachable":
+            raise RuntimeError("Runner offline")
+        if runner_outcome == "partial":
+            (Path(workdir) / outputdir / "output.xml").write_text(
+                '<robot><suite source="PABOT-3.robot"><test name="Run">'
+                '<status status="PASS" elapsed="0.1"/></test></suite></robot>',
+                encoding="utf-8",
+            )
+        return {"timed_out": runner_outcome == "timeout", "stderr": ""}
+
+    monkeypatch.setattr(execution_service, "_run_robot_job", run_job)
+    await _REAL_EXECUTE_ALL(execution_id, case_ids, 2)
+
+    async with isolated_app() as session:
+        rows = (await session.scalars(
+            select(CaseResult).where(CaseResult.execution_id == execution_id).order_by(CaseResult.position)
+        )).all()
+        events = await fetch_events_after(session, execution_id, 0)
+        record = await session.get(ExecutionRecord, execution_id)
+
+    assert [row.test_case_id for row in rows] == case_ids
+    assert [row.case_version for row in rows] == [3, 4, 5]
+    assert [row.status for row in rows] == expected_statuses
+    assert all(row.failure_message for row in rows if row.status != "passed")
+    if runner_outcome == "unreachable":
+        assert "Runner offline" in rows[0].failure_message
+    assert (record.total_count, record.passed_count, record.failed_count) == (
+        3, expected_statuses.count("passed"), 3 - expected_statuses.count("passed"),
+    )
+    assert [(event.payload["case_id"], event.payload["status"]) for event in events if event.event == "case_completed"] == list(
+        zip(case_ids, expected_statuses)
+    )
+    assert events[-1].event == "execution_completed"
+
+
 async def test_trial_run_reads_case_defaults_and_exports_screenshot(isolated_app, admin_headers):
     import base64
     import httpx

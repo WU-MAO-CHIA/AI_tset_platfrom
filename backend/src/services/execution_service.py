@@ -812,46 +812,49 @@ class ExecutionService:
         return passed, failed, len(case_ids)
 
     @staticmethod
-    async def _record_missing_scripts(
+    async def _save_pabot_results(
         execution_id: str,
-        missing_case_ids: list[str],
+        case_ids: list[str],
+        outcomes: dict[str, dict],
         case_number_map: dict[str, str],
         positions: Optional[dict[str, int]],
         case_versions: Optional[dict[str, int]],
         target,
         sink: EventSink,
-    ) -> None:
-        """在 pabot 平行執行中，補寫無 RF 腳本案例的 skipped CaseResult 與事件。"""
-        if not missing_case_ids:
-            return
+        media_by_case: Optional[dict[str, list[dict]]] = None,
+    ) -> tuple[int, int, int]:
         from src.models.base import generate_uuid
         from src.models.case_result import CaseResult
 
-        reason = "尚無 RF 程式碼（請先透過 AI 對話生成或上傳）"
+        if not case_ids:
+            return 0, 0, 0
+        media_by_case = media_by_case or {}
         async with AsyncSessionLocal() as session:
-            for idx, cid in enumerate(missing_case_ids):
+            for idx, cid in enumerate(case_ids):
                 session.add(CaseResult(
                     id=generate_uuid(),
                     execution_id=execution_id,
                     test_case_id=cid,
                     case_version=(case_versions or {}).get(cid, 1),
-                    status="skipped",
-                    elapsed_ms=0,
-                    failure_message=reason,
                     position=positions.get(cid, idx) if positions else idx,
+                    media=[ExecutionMedia(**media) for media in media_by_case.get(case_number_map.get(cid, ""), [])],
+                    **outcomes[cid],
                     **_environment_fields(target),
                 ))
             await session.commit()
-        for cid in missing_case_ids:
+        for cid in case_ids:
+            outcome = outcomes[cid]
             await sink.emit({
                 "event": "case_completed",
                 "execution_id": execution_id,
                 "case_id": cid,
                 "case_number": case_number_map.get(cid, ""),
-                "status": "skipped",
-                "elapsed_ms": 0,
-                "message": reason,
+                "status": outcome["status"],
+                "elapsed_ms": outcome["elapsed_ms"],
+                "message": outcome["failure_message"] or "",
             })
+        passed = sum(outcomes[cid]["status"] == "passed" for cid in case_ids)
+        return passed, len(case_ids) - passed, len(case_ids)
 
     @staticmethod
     async def _run_pabot(
@@ -867,13 +870,10 @@ class ExecutionService:
         case_versions: Optional[dict[str, int]] = None,
     ) -> tuple[int, int, int]:
         resolved_scripts: list[tuple[str, str, str]] = []  # (case_id, case_number, rf_code)
-        missing_case_ids: list[str] = []
-        case_number_to_id: dict[str, str] = {}
+        outcomes: dict[str, dict] = {}
 
         for cid in case_ids:
             case_number = case_number_map.get(cid)
-            if case_number:
-                case_number_to_id[case_number] = cid
             if case_scripts is not None and cid in case_scripts:
                 code = case_scripts[cid]
             else:
@@ -881,13 +881,15 @@ class ExecutionService:
             if case_number and code:
                 resolved_scripts.append((cid, case_number, code))
             else:
-                missing_case_ids.append(cid)
+                outcomes[cid] = {
+                    "status": "skipped", "elapsed_ms": 0,
+                    "failure_message": "尚無 RF 程式碼（請先透過 AI 對話生成或上傳）",
+                }
 
         if not resolved_scripts:
-            await ExecutionService._record_missing_scripts(
-                execution_id, missing_case_ids, case_number_map, positions, case_versions, target, sink
+            return await ExecutionService._save_pabot_results(
+                execution_id, case_ids, outcomes, case_number_map, positions, case_versions, target, sink,
             )
-            return 0, len(case_ids), len(case_ids)
 
         await sink.emit({
             "event": "pabot_started",
@@ -923,116 +925,59 @@ class ExecutionService:
             try:
                 job = await _run_robot_job(tmp_dir, "pabot", tests, "results", timeout_sec=600,
                                            processes=max_workers, target=target)
-                stderr_text_job = job["stderr"]
-            except Exception as exc:  # runner 連不上：整批記為失敗並顯示原因
-                stderr_text_job = str(exc)
-            stderr_bytes = stderr_text_job.encode("utf-8")
+                timed_out = job["timed_out"]
+                stderr_text = job["stderr"]
+            except Exception as exc:  # Runner 連不上時也要留下每個案例的結果
+                timed_out = False
+                stderr_text = str(exc)
 
-            if not os.path.exists(output_xml):
-                for fname in os.listdir(output_dir):
-                    if fname == "output.xml":
-                        output_xml = os.path.join(output_dir, fname)
-                        break
+            await asyncio.to_thread(_copy_report_tree, output_dir, report_dest)
 
-            passed = 0
-            failed = 0
+            report = ReportService()
+            per_test = []
+            if os.path.isfile(output_xml) and not os.path.islink(output_xml):
+                with open(output_xml, "r", encoding="utf-8", errors="replace") as f:
+                    per_test = report.parse_per_test_results(f.read(report.MAX_XML_BYTES + 1))
 
-            if os.path.isdir(output_dir):
-                await asyncio.to_thread(_copy_report_tree, output_dir, report_dest)
+            # 一個 .robot 檔可包含多筆測試，全部通過才算案例通過。
+            per_case: dict[str, dict] = {}
+            for test_result in per_test:
+                agg = per_case.setdefault(
+                    test_result["case_number"],
+                    {"status": "passed", "elapsed_ms": 0, "failure_message": None},
+                )
+                agg["elapsed_ms"] += test_result.get("elapsed_ms", 0)
+                if test_result["status"] != "passed":
+                    agg["status"] = "failed"
+                    if agg["failure_message"] is None:
+                        agg["failure_message"] = test_result.get("failure_message")
 
-            if os.path.exists(output_xml):
-                with open(output_xml, "r", encoding="utf-8") as f:
-                    xml_content = f.read()
+            fallback_reason = "Pabot 執行逾時" if timed_out else "Pabot 未產生此案例的執行結果"
+            if stderr_text:
+                fallback_reason = f"{fallback_reason}：{stderr_text[:200]}"
+            for cid, case_number, _code in resolved_scripts:
+                outcomes[cid] = per_case.get(case_number, {
+                    "status": "timeout" if timed_out else "error",
+                    "elapsed_ms": 0,
+                    "failure_message": fallback_reason,
+                })
 
-                report = ReportService()
-                per_test = report.parse_per_test_results(xml_content)
-
-                # 一個 .robot 檔可含多個 test：先依案例（檔名）彙整，全部通過才算通過。
-                # 若逐 test 計數，passed/failed 會與 total（案例數）不一致，甚至讓 failed 變負數。
-                per_case: dict[str, dict] = {}
-                for test_result in per_test:
-                    agg = per_case.setdefault(
-                        test_result["case_number"],
-                        {"status": "passed", "elapsed_ms": 0, "failure_message": None},
-                    )
-                    agg["elapsed_ms"] += test_result.get("elapsed_ms", 0)
-                    if test_result["status"] != "passed":
-                        agg["status"] = "failed"
-                        if agg["failure_message"] is None:
-                            agg["failure_message"] = test_result.get("failure_message")
-
-                cr_rows: list[dict] = []
-                recorded_cids: set[str] = set()
-                for idx, (cn, agg) in enumerate(per_case.items()):
-                    cid = case_number_to_id.get(cn, "")
-                    status = agg["status"]
-                    if cid:
-                        recorded_cids.add(cid)
-                        if status == "passed":
-                            passed += 1
-                        else:
-                            failed += 1
-                        cr_rows.append({
-                            "test_case_id": cid,
-                            "case_version": (case_versions or {}).get(cid, 1),
-                            "status": status,
-                            "elapsed_ms": agg["elapsed_ms"],
-                            "failure_message": agg["failure_message"],
-                            "position": positions.get(cid, idx) if positions else idx,
-                            **_environment_fields(target),
-                        })
-                    await sink.emit({
-                        "event": "case_completed",
-                        "execution_id": execution_id,
-                        "case_id": cid,
-                        "case_number": cn,
-                        "status": status,
-                        "elapsed_ms": agg["elapsed_ms"],
-                        "message": agg["failure_message"] or "",
-                    })
-
-                if cr_rows:
-                    media_by_case = await asyncio.to_thread(report.collect_pabot_media, Path(report_dest))
-                    async with AsyncSessionLocal() as session:
-                        from src.models.case_result import CaseResult
-                        from src.models.base import generate_uuid
-                        for row in cr_rows:
-                            session.add(CaseResult(
-                                id=generate_uuid(),
-                                execution_id=execution_id,
-                                media=[
-                                    ExecutionMedia(**media) for media in
-                                    media_by_case.get(case_number_map[row["test_case_id"]], [])
-                                ],
-                                **row,
-                            ))
-                        await session.commit()
-
-                # 沒有 .robot 檔或未出現在 output.xml 的案例一律計為失敗並寫入結果
-                unrecorded_missing = [cid for cid in missing_case_ids if cid not in recorded_cids]
-                if unrecorded_missing:
-                    await ExecutionService._record_missing_scripts(
-                        execution_id, unrecorded_missing, case_number_map, positions, case_versions, target, sink
-                    )
-                failed += len(case_ids) - len(recorded_cids)
-            else:
-                stderr_text = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
-                failed = len(case_ids)
-                if missing_case_ids:
-                    await ExecutionService._record_missing_scripts(
-                        execution_id, missing_case_ids, case_number_map, positions, case_versions, target, sink
-                    )
+            media_by_case = await asyncio.to_thread(report.collect_pabot_media, Path(report_dest)) if per_case else {}
+            result = await ExecutionService._save_pabot_results(
+                execution_id, case_ids, outcomes, case_number_map, positions, case_versions, target, sink,
+                media_by_case=media_by_case,
+            )
+            if not per_case:
                 await sink.emit({
                     "event": "pabot_error",
                     "execution_id": execution_id,
-                    "message": f"pabot 執行失敗：{stderr_text[:200]}",
+                    "message": fallback_reason,
                 })
+            return result
 
         finally:
             if tmp_dir and os.path.exists(tmp_dir):
                 await asyncio.to_thread(_shutil.rmtree, tmp_dir, ignore_errors=True)
-
-        return passed, failed, len(case_ids)
 
     @staticmethod
     async def _run_single_case_with_timeout(
