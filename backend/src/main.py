@@ -6,11 +6,13 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
 # Import all models to register them with SQLAlchemy mapper before any query
 from src.models import test_case, test_data, media_attachment, test_checklist, checklist_item, execution_record, execution_event, execution_schedule, db_connection, automation_code, case_result, execution_media, case_chat_message, robot_script, user, system_category, app_setting, runner_environment  # noqa: F401
+from src.models.case_result import CaseResult
 from src.models.execution_event import ExecutionEvent
+from src.models.execution_media import ExecutionMedia
 from src.models.execution_record import ExecutionRecord
 
 logger = logging.getLogger(__name__)
@@ -32,8 +34,8 @@ _NO_RENEW_PATHS = ("/api/v1/auth/login", "/api/v1/auth/logout")
 
 @app.middleware("http")
 async def sliding_session_middleware(request: Request, call_next):
-    """閒置逾時：通過驗證的 API 請求都換發新 token（X-Access-Token header + cookie），
-    有操作就延長，閒置超過 JWT_EXPIRE_MINUTES 才過期。"""
+    """通過驗證的 API 請求在 token 接近到期時續發。"""
+    from src.core.config import get_settings
     from src.core.security import JWTError
     from src.core.security import create_access_token, decode_token
     from src.services.auth_service import set_auth_cookie
@@ -50,7 +52,11 @@ async def sliding_session_middleware(request: Request, call_next):
         payload = decode_token(token)
     except JWTError:
         return response
-    if not payload.get("sub"):
+    if not payload.get("sub") or not isinstance(payload.get("exp"), (int, float)):
+        return response
+    remaining = payload["exp"] - datetime.now(timezone.utc).timestamp()
+    renewal_window = min(120, get_settings().jwt_expire_minutes * 30)
+    if not 0 < remaining <= renewal_window:
         return response
     new_token = create_access_token(
         sub=payload["sub"], role=payload.get("role"), token_version=payload.get("tv", 0)
@@ -83,34 +89,88 @@ async def generic_error_handler(request: Request, exc: Exception) -> JSONRespons
     )
 
 
-async def _cleanup_trial_runs() -> None:
-    """每日清除 30 天以上的 trial_run 執行紀錄（軟刪除標記 status='deleted'）。"""
+async def _purge_expired_trials(cutoff: datetime) -> None:
     from src.core.database import AsyncSessionLocal
+    from src.execution.recovery import TERMINAL_STATUSES
+
+    expired = (
+        ExecutionRecord.execution_type == "trial_run",
+        ExecutionRecord.created_at < cutoff,
+        ExecutionRecord.status.in_((*TERMINAL_STATUSES, "deleted")),
+    )
+    expired_ids = select(ExecutionRecord.id).where(*expired)
+    expired_cases = select(CaseResult.id).where(CaseResult.execution_id.in_(expired_ids))
+    async with AsyncSessionLocal() as session:
+        execution_ids = (await session.scalars(expired_ids)).all()
+        await session.execute(delete(ExecutionMedia).where(ExecutionMedia.case_result_id.in_(expired_cases)))
+        await session.execute(delete(CaseResult).where(CaseResult.execution_id.in_(expired_ids)))
+        await session.execute(update(ExecutionRecord).where(*expired).values(status="deleted"))
+        await session.execute(delete(ExecutionEvent).where(ExecutionEvent.created_at < cutoff))
+        await session.commit()
+
+    await asyncio.to_thread(_remove_execution_artifacts, set(execution_ids))
+
+
+async def _purge_expired_checklist_reports(cutoff: datetime) -> None:
+    from src.core.database import AsyncSessionLocal
+    from src.execution.recovery import TERMINAL_STATUSES
+
+    expired_ids = select(ExecutionRecord.id).where(
+        ExecutionRecord.execution_type == "checklist",
+        ExecutionRecord.status.in_(TERMINAL_STATUSES),
+        ExecutionRecord.finished_at < cutoff,
+    )
+    expired_cases = select(CaseResult.id).where(CaseResult.execution_id.in_(expired_ids))
+    async with AsyncSessionLocal() as session:
+        execution_ids = (await session.scalars(expired_ids)).all()
+        await session.execute(delete(ExecutionMedia).where(ExecutionMedia.case_result_id.in_(expired_cases)))
+        await session.commit()
+
+    await asyncio.to_thread(_remove_execution_artifacts, set(execution_ids))
+
+
+def _remove_execution_artifacts(execution_ids: set[str]) -> None:
+    from pathlib import Path
+    from shutil import rmtree
+    from src.core.config import get_settings
+
+    if not execution_ids:
+        return
+    settings = get_settings()
+    roots = (Path(settings.execution_reports_dir), Path(settings.media_root) / "results")
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            if path.name not in execution_ids or path.is_symlink() or not path.is_dir():
+                continue
+            try:
+                rmtree(path)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                logger.exception("Unable to remove expired artifacts for %s", path.name)
+
+
+async def _cleanup_execution_artifacts() -> None:
+    """每日清理過期試跑與設有保留期限的清單報告。"""
+    from src.core.config import get_settings
+
     while True:
         now = datetime.now(timezone.utc)
         next_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         await asyncio.sleep((next_midnight - now).total_seconds())
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        now = datetime.now(timezone.utc)
         try:
-            async with AsyncSessionLocal() as session:
-                result = await session.execute(
-                    update(ExecutionRecord)
-                    .where(
-                        ExecutionRecord.execution_type == "trial_run",
-                        ExecutionRecord.created_at < cutoff,
-                        ExecutionRecord.status != "deleted",
-                    )
-                    .values(status="deleted")
-                )
-                # 執行進度事件只用於即時顯示與重新整理補齊，同樣保留 30 天
-                events_result = await session.execute(
-                    delete(ExecutionEvent).where(ExecutionEvent.created_at < cutoff)
-                )
-                await session.commit()
-                logger.info("Trial run cleanup: %d records marked deleted", result.rowcount)
-                logger.info("Execution event cleanup: %d events deleted", events_result.rowcount)
+            await _purge_expired_trials(now - timedelta(days=30))
         except Exception:
             logger.exception("Trial run cleanup failed")
+        retention = get_settings().checklist_report_retention_days
+        if retention is not None:
+            try:
+                await _purge_expired_checklist_reports(now - timedelta(days=retention))
+            except Exception:
+                logger.exception("Checklist report cleanup failed")
 
 
 @app.on_event("startup")
@@ -141,7 +201,7 @@ async def startup_event() -> None:
     if settings.runner_health_check_enabled:
         from src.services.runner_environment_service import get_health_monitor
         get_health_monitor().start()
-    asyncio.create_task(_cleanup_trial_runs())
+    asyncio.create_task(_cleanup_execution_artifacts())
 
 
 @app.on_event("shutdown")

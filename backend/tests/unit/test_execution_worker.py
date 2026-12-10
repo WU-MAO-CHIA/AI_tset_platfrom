@@ -50,7 +50,7 @@ async def maker(monkeypatch, tmp_path):
     await engine.dispose()
 
 
-async def _add_pending(maker, execution_id: str, kind: str, minutes: int) -> None:
+async def _add_pending(maker, execution_id: str, kind: str, minutes: int, environment_id: str | None = None) -> None:
     async with maker() as session:
         session.add(ExecutionRecord(
             id=execution_id,
@@ -60,7 +60,10 @@ async def _add_pending(maker, execution_id: str, kind: str, minutes: int) -> Non
             status="pending",
             priority=PRIORITY_TRIAL_RUN if kind == "trial_run" else PRIORITY_CHECKLIST,
             queued_at=BASE_TIME + timedelta(minutes=minutes),
-            params={"case_ids": ["case-1"], "concurrency": 1} if kind == "checklist" else {"rf_code": "x"},
+            params=(
+                {"case_ids": ["case-1"], "concurrency": 1} if kind == "checklist"
+                else {"rf_code": "x", "environment_id": environment_id}
+            ),
             total_count=1,
         ))
         await session.commit()
@@ -162,7 +165,7 @@ class TestWorkerLoop:
         max_parallel = 0
         release = asyncio.Event()
 
-        async def fake_run(record):
+        async def fake_run(record, release_environment):
             nonlocal max_parallel
             running_now.add(record.id)
             max_parallel = max(max_parallel, len(running_now))
@@ -197,7 +200,7 @@ class TestWorkerLoop:
         await _add_pending(maker, "boom", "checklist", 0)
         await _add_pending(maker, "ok", "checklist", 1)
 
-        async def fake_run(record):
+        async def fake_run(record, release_environment):
             if record.id == "boom":
                 raise RuntimeError("robot crashed")
             async with maker() as session:
@@ -224,7 +227,7 @@ class TestWorkerLoop:
     async def test_notify_wakes_idle_worker(self, maker, monkeypatch):
         started = asyncio.Event()
 
-        async def fake_run(record):
+        async def fake_run(record, release_environment):
             started.set()
 
         monkeypatch.setattr(worker_module, "run_execution", fake_run)
@@ -239,15 +242,128 @@ class TestWorkerLoop:
         finally:
             await worker.stop()
 
+    @pytest.mark.parametrize("max_concurrent", [1, 2])
+    async def test_busy_windows_does_not_block_linux_trial(self, maker, monkeypatch, max_concurrent):
+        from src.models.runner_environment import RunnerEnvironment
+
+        async with maker() as session:
+            session.add(RunnerEnvironment(id="win", name="Windows", kind="windows", url="http://runner"))
+            await session.commit()
+        await _add_pending(maker, "win-active", "trial_run", 0, "win")
+        await _add_pending(maker, "win-waiting", "trial_run", 1, "win")
+        await _add_pending(maker, "linux-trial", "trial_run", 2)
+        windows_busy = asyncio.Event()
+        linux_started = asyncio.Event()
+
+        async def fake_run(record, release_environment):
+            if record.id == "win-active":
+                windows_busy.set()
+                await asyncio.Event().wait()
+            elif record.id == "linux-trial":
+                linux_started.set()
+
+        monkeypatch.setattr(worker_module, "run_execution", fake_run)
+        worker = ExecutionWorker(max_concurrent)
+        worker.start()
+        try:
+            await asyncio.wait_for(windows_busy.wait(), timeout=3)
+            await asyncio.wait_for(linux_started.wait(), timeout=3)
+            assert await _status(maker, "win-waiting") == "pending"
+            async with maker() as session:
+                linux = await session.get(ExecutionRecord, "linux-trial")
+                assert linux.params["case_environments"] == {"case-1": "builtin-linux"}
+        finally:
+            await worker.stop()
+
+    async def test_mixed_checklist_releases_linux_while_windows_is_still_running(self, maker, monkeypatch):
+        import src.services.execution_service as execution_service_module
+        from src.models.runner_environment import RunnerEnvironment
+        from src.models.test_case import TestCase
+
+        monkeypatch.setattr(execution_service_module, "AsyncSessionLocal", maker)
+        async with maker() as session:
+            session.add(RunnerEnvironment(id="win", name="Windows", kind="windows", url="http://runner"))
+            await session.flush()
+            session.add(TestCase(
+                id="case-2", case_number="TC-002", name="Desktop", main_steps="Run", created_by="u",
+                runner_environment_id="win",
+            ))
+            session.add(ExecutionRecord(
+                id="mixed", checklist_id="cl-1", execution_type="checklist", status="pending", queued_at=BASE_TIME,
+                params={"case_ids": ["case-1", "case-2"], "concurrency": 1},
+            ))
+            await session.commit()
+
+        windows_started = asyncio.Event()
+        finish_windows = asyncio.Event()
+        linux_trial_started = asyncio.Event()
+
+        async def run_cases(*_args, target, **_kwargs):
+            if target.id == "win":
+                windows_started.set()
+                await finish_windows.wait()
+            return 1, 0, 1
+
+        async def run_trial(*_args, **_kwargs):
+            linux_trial_started.set()
+
+        monkeypatch.setattr(ExecutionService, "_run_individual_cases", staticmethod(run_cases))
+        monkeypatch.setattr(ExecutionService, "_execute_trial_bg", staticmethod(run_trial))
+        worker = ExecutionWorker(1)
+        worker.start()
+        try:
+            await asyncio.wait_for(windows_started.wait(), timeout=3)
+            await _add_pending(maker, "next-linux", "trial_run", 1)
+            worker.notify()
+            await asyncio.wait_for(linux_trial_started.wait(), timeout=3)
+            assert await _status(maker, "mixed") == "running"
+            finish_windows.set()
+
+            async def mixed_completed():
+                return await _status(maker, "mixed") == "completed"
+
+            await self._wait_until(mixed_completed)
+        finally:
+            await worker.stop()
+
+    async def test_running_cancel_waits_for_worker_and_writes_one_terminal_event(self, maker, monkeypatch):
+        from src.api.executions import cancel_execution
+
+        await _add_pending(maker, "running-job", "trial_run", 0)
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def fake_run(record, release_environment):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        monkeypatch.setattr(worker_module, "run_execution", fake_run)
+        worker = ExecutionWorker(1)
+        monkeypatch.setattr(worker_module, "_worker", worker)
+        worker.start()
+        try:
+            await asyncio.wait_for(started.wait(), timeout=3)
+            async with maker() as session:
+                response = await cancel_execution("running-job", session)
+                events = await fetch_events_after(session, "running-job", 0)
+            assert stopped.is_set()
+            assert response["status"] == "cancelled"
+            assert [event.event for event in events if event.payload.get("__done__")] == ["execution_cancelled"]
+        finally:
+            await worker.stop()
+
 
 class TestRunExecutionDispatch:
     async def test_dispatches_by_type_with_params(self, monkeypatch):
         calls = []
 
-        async def fake_trial(execution_id, source_case_id, rf_code=None, case_name=None, environment_id=None):
+        async def fake_trial(execution_id, source_case_id, rf_code=None, case_name=None, environment_id=None, **_kwargs):
             calls.append(("trial", execution_id, source_case_id, rf_code, case_name, environment_id))
 
-        async def fake_checklist(execution_id, case_ids, max_workers, environment_overrides=None):
+        async def fake_checklist(execution_id, case_ids, max_workers, environment_overrides=None, **_kwargs):
             calls.append(("checklist", execution_id, case_ids, max_workers, environment_overrides))
 
         monkeypatch.setattr(ExecutionService, "_execute_trial_bg", staticmethod(fake_trial))

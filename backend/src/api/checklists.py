@@ -18,14 +18,14 @@ RECENT_RUNS_LIMIT = 10
 
 class ChecklistCreateRequest(BaseModel):
     name: str
-    created_by: str
+    created_by: Optional[str] = None  # 舊客戶端可傳入，稽核資料以登入者為準
     case_ids: list[str] = []
     description: Optional[str] = None
 
 
 class ChecklistUpdateRequest(BaseModel):
     name: str
-    created_by: str
+    created_by: Optional[str] = None
 
 
 class ChecklistItemsUpdateRequest(BaseModel):
@@ -162,16 +162,17 @@ class ReorderCasesRequest(BaseModel):
     case_ids: list[str]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, response_model=ChecklistResponse, dependencies=[Depends(require_editor_or_above)])
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=ChecklistResponse)
 async def create_checklist(
     body: ChecklistCreateRequest,
+    current_user=Depends(require_editor_or_above),
     db: AsyncSession = Depends(get_db),
 ):
     service = ChecklistService(db)
     try:
         checklist = await service.create(
             name=body.name,
-            created_by=body.created_by,
+            created_by=current_user.username,
             case_ids=body.case_ids,
             description=body.description or "",
         )
@@ -348,7 +349,7 @@ async def update_checklist(
     db: AsyncSession = Depends(get_db),
 ):
     service = ChecklistService(db)
-    checklist = await service.update_checklist(checklist_id, name=body.name, created_by=body.created_by)
+    checklist = await service.update_checklist(checklist_id, name=body.name)
     if checklist is None:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     return ChecklistResponse(

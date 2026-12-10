@@ -50,4 +50,14 @@ describe('executionStore queue states', () => {
     store.handleSSEEvent({ event: 'execution_completed', status: 'cancelled', passed: 0, failed: 0, total: 1 })
     expect(store.executionStatus).toBe('cancelled')
   })
+
+  it('preserves failed status from execution_completed', () => {
+    const store = useExecutionStore()
+    store.startExecution('exec-1')
+
+    store.handleSSEEvent({ event: 'execution_completed', status: 'failed', passed: 1, failed: 1, total: 2 })
+    expect(store.executionStatus).toBe('failed')
+    expect(store.passedCases).toBe(1)
+    expect(store.failedCases).toBe(1)
+  })
 })

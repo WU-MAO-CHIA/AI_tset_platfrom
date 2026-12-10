@@ -58,7 +58,7 @@ function onDelete(c: TestCaseSummary) {
 async function confirmDelete() {
   if (!deleteConfirm.value) return
   try {
-    await caseApi.deleteCase(deleteConfirm.value.id, authStore.username ?? '')
+    await caseApi.deleteCase(deleteConfirm.value.id)
     deleteConfirm.value = null
     listRef.value?.load()
   } catch (e: any) {

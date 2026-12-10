@@ -5,8 +5,9 @@
       <StatusBadge class="status-badge" :status="store.executionStatus" :label="statusLabel" />
     </div>
 
-    <div v-if="store.executionStatus === 'pending'" class="queue-notice" data-testid="queue-notice">
-      <span>{{ queueText }}</span>
+    <div v-if="store.executionStatus === 'pending' || (store.executionStatus === 'running' && auth.isEditor)"
+      class="queue-notice" :data-testid="store.executionStatus === 'pending' ? 'queue-notice' : undefined">
+      <span v-if="store.executionStatus === 'pending'">{{ queueText }}</span>
       <button
         v-if="auth.isEditor"
         class="btn-secondary"
@@ -14,7 +15,7 @@
         :disabled="cancelling"
         @click="handleCancel"
       >
-        {{ cancelling ? '取消中...' : '取消排隊' }}
+        {{ cancelling ? '取消中...' : store.executionStatus === 'pending' ? '取消排隊' : '停止執行' }}
       </button>
     </div>
 
@@ -74,14 +75,12 @@ const queueText = computed(() => {
 
 async function handleCancel() {
   cancelling.value = true
+    store.errorMessage = ''
   try {
     await cancelExecution(props.executionId)
     // 狀態由串流的 execution_cancelled 事件更新
   } catch (e: any) {
-    // 409：剛好被 worker 領走開始執行，畫面會隨串流事件切成執行中
-    if (e?.response?.status !== 409) {
-      store.errorMessage = e?.message || '取消失敗'
-    }
+    store.errorMessage = e?.response?.data?.detail?.message || e?.message || '取消失敗'
   } finally {
     cancelling.value = false
   }

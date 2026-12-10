@@ -130,3 +130,79 @@ class TestGetCaseReturnsFourColumnTestData:
         for item in r.json()["test_data"]:
             for col in ("field_name", "rf_variable", "field_value", "description"):
                 assert col in item, f"test_data 項目缺少欄位 {col!r}"
+
+
+class TestImportTestDataConfirm:
+    async def test_import_csv_preview_and_confirm_persists_test_data(self, client, auth_headers):
+        create_r = await client.post(
+            "/api/v1/cases",
+            json={"name": "Import Case", "main_steps": "1. step", "created_by": "tester"},
+            headers=auth_headers,
+        )
+        assert create_r.status_code == 201
+        case_id = create_r.json()["id"]
+
+        csv_bytes = b"username,password\nalice@example.com,P@ss$1\n"
+        prev_r = await client.post(
+            f"/api/v1/cases/{case_id}/import-test-data",
+            files={"file": ("creds.csv", csv_bytes, "text/csv")},
+            headers=auth_headers,
+        )
+        assert prev_r.status_code == 200
+        token = prev_r.json()["import_token"]
+
+        conf_r = await client.post(
+            f"/api/v1/cases/{case_id}/import-test-data/confirm",
+            json={"import_token": token},
+            headers=auth_headers,
+        )
+        assert conf_r.status_code == 201
+        assert conf_r.json()["imported_count"] == 2
+
+        # Re-using consumed token fails
+        reuse_r = await client.post(
+            f"/api/v1/cases/{case_id}/import-test-data/confirm",
+            json={"import_token": token},
+            headers=auth_headers,
+        )
+        assert reuse_r.status_code == 400
+
+        case_r = await client.get(f"/api/v1/cases/{case_id}", headers=auth_headers)
+        assert case_r.status_code == 200
+        td = case_r.json()["test_data"]
+        assert [(x["field_name"], x["rf_variable"], x["field_value"]) for x in td] == [
+            ("username", "${username}", "alice@example.com"),
+            ("password", "${password}", "P@ss$1"),
+        ]
+
+    async def test_import_four_column_csv_confirm(self, client, auth_headers):
+        create_r = await client.post(
+            "/api/v1/cases",
+            json={"name": "Import 4-Col Case", "main_steps": "1. step", "created_by": "tester"},
+            headers=auth_headers,
+        )
+        case_id = create_r.json()["id"]
+
+        csv_bytes = (
+            "field_name,rf_variable,field_value,description\n"
+            "BASE_URL,${BASE_URL},https://example.com,首頁\n"
+        ).encode("utf-8")
+        prev_r = await client.post(
+            f"/api/v1/cases/{case_id}/import-test-data",
+            files={"file": ("vars.csv", csv_bytes, "text/csv")},
+            headers=auth_headers,
+        )
+        assert prev_r.status_code == 200
+        conf_r = await client.post(
+            f"/api/v1/cases/{case_id}/import-test-data/confirm",
+            json={"import_token": prev_r.json()["import_token"]},
+            headers=auth_headers,
+        )
+        assert conf_r.status_code == 201
+        assert conf_r.json()["imported_count"] == 1
+
+        case_r = await client.get(f"/api/v1/cases/{case_id}", headers=auth_headers)
+        td = case_r.json()["test_data"]
+        assert td[0]["rf_variable"] == "${BASE_URL}"
+        assert td[0]["field_value"] == "https://example.com"
+        assert td[0]["description"] == "首頁"

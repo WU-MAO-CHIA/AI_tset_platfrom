@@ -1,3 +1,4 @@
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -125,14 +126,19 @@ class DBConnectionService:
     """
 
     async def test_connection(self, connection_string: str) -> dict[str, Any]:
+        return await asyncio.to_thread(self._test_connection, connection_string)
+
+    def _test_connection(self, connection_string: str) -> dict[str, Any]:
         if not connection_string:
             return {"success": False, "error": "connection_string is empty"}
         try:
             _validate_sqlite_only(connection_string)
             engine = create_engine(connection_string, connect_args={"timeout": 5})
-            with engine.begin() as conn:
-                conn.execute(text("SELECT 1"))
-            engine.dispose()
+            try:
+                with engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+            finally:
+                engine.dispose()
             return {"success": True, "error": None}
         except ValueError as exc:
             # 保留驗證類錯誤的可讀訊息（不含底層細節）
@@ -141,6 +147,9 @@ class DBConnectionService:
             return {"success": False, "error": _sanitize_error()}
 
     async def execute_query(self, connection_string: str, sql: str, timeout: int = 10) -> dict[str, Any]:
+        return await asyncio.to_thread(self._execute_query, connection_string, sql, timeout)
+
+    def _execute_query(self, connection_string: str, sql: str, timeout: int) -> dict[str, Any]:
         if not connection_string:
             raise ValueError("query_error: connection_string is empty")
         if not sql or not sql.strip():
@@ -151,15 +160,14 @@ class DBConnectionService:
         _validate_sqlite_only(connection_string)
         try:
             engine = create_engine(connection_string, connect_args={"timeout": timeout})
-            with engine.begin() as conn:
-                result = conn.execute(text(sql))
-                if result.returns_rows:
-                    columns = list(result.keys())
-                    rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
-                else:
-                    columns = []
-                    rows = []
-            engine.dispose()
+            try:
+                with engine.connect() as conn:
+                    conn.exec_driver_sql("PRAGMA query_only = ON")
+                    result = conn.execute(text(sql))
+                    columns = list(result.keys()) if result.returns_rows else []
+                    rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)] if columns else []
+            finally:
+                engine.dispose()
             return {"columns": columns, "rows": rows}
         except SQLAlchemyError as exc:
             raise ValueError(f"query_error: {_sanitize_error()}") from exc

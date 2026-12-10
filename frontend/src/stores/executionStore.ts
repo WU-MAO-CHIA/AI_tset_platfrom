@@ -70,9 +70,12 @@ export const useExecutionStore = defineStore('execution', () => {
       failedCases.value = (event.failed as number) || 0
       runningCases.value = (event.running_cases as string[]) || []
     } else if (type === 'execution_completed') {
-      // 已中斷／已取消的舊執行重新連線時，SSE 也以 execution_completed 結束
+      // 保留後端終態（completed / failed / error / interrupted / cancelled）
+      const status = event.status as ExecutionStatus | undefined
       executionStatus.value =
-        event.status === 'interrupted' || event.status === 'cancelled' ? event.status : 'completed'
+        status && ['completed', 'failed', 'error', 'interrupted', 'cancelled'].includes(status)
+          ? status
+          : 'completed'
       passedCases.value = (event.passed as number) || 0
       failedCases.value = (event.failed as number) || 0
       totalCases.value = (event.total as number) || totalCases.value

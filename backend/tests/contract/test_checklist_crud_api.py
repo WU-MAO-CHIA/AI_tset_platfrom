@@ -62,13 +62,13 @@ class TestUpdateChecklist:
         data = r.json()
         assert data["name"] == "Updated Checklist Name"
 
-    async def test_put_checklist_updates_created_by(self, client, created_checklist):
+    async def test_put_checklist_keeps_original_creator(self, client, created_checklist):
         r = await client.put(f"/api/v1/checklists/{created_checklist}", json={
             "name": "CRUD Test Checklist",
             "created_by": "new_tester",
         })
         assert r.status_code == 200
-        assert r.json()["created_by"] == "new_tester"
+        assert r.json()["created_by"] == "admin"
 
     async def test_put_nonexistent_checklist_returns_404(self, client):
         r = await client.put("/api/v1/checklists/nonexistent", json={

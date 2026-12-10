@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "dev-secret-key-change-in-production"
@@ -20,8 +20,10 @@ class Settings(BaseSettings):
     media_root: str = "./data/media"
     robot_scripts_dir: str = "./robot_scripts"
     execution_reports_dir: str = "./data/execution_reports"
+    # 未設定時保留清單報告。此設定只清理檔案和媒體索引，供趨勢報表使用的明細仍保留。
+    checklist_report_retention_days: int | None = Field(default=None, ge=1)
     parallel_max_workers: int = 5
-    # 同時執行幾筆執行（清單或試跑，各自是一個 robot / pabot 子程序）；仍只有一個 uvicorn 行程
+    # 每個 Linux Runner 同時可執行的筆數。Windows Runner 固定一次一筆。
     execution_max_concurrent: int = 1
     # 排程（spec 004）：排程時間以此時區解讀；SCHEDULE_ENABLED=false 可整個關閉排程器
     schedule_timezone: str = "Asia/Taipei"
@@ -45,7 +47,7 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = "dev-secret-key-change-in-production"
     # 閒置逾時（分鐘）：每次通過驗證的請求都會換發新 token，閒置超過此時間才需重新登入
-    jwt_expire_minutes: int = 10080
+    jwt_expire_minutes: int = 10
     admin_username: str = "admin"
     admin_password: str = "admin"
 

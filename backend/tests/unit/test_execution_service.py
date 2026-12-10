@@ -96,3 +96,34 @@ class TestTimeoutHandling:
             timeout_sec=10,
         )
         assert result["status"] in ("skipped", "failed", "error")
+
+
+class TestVariableInjection:
+    def test_resolve_case_variables_merges_defaults_and_actual_values(self):
+        from types import SimpleNamespace
+        from src.services.execution_service import _resolve_case_variables
+
+        items = [
+            SimpleNamespace(field_name="帳號", rf_variable="${USERNAME}", field_value="default_u", row_index=0),
+            SimpleNamespace(field_name="密碼", rf_variable="${PASSWORD}", field_value="default_p", row_index=1),
+        ]
+        # actual_values 可用 field_name 或 ${rf_variable}，空字串保留預設值
+        resolved = _resolve_case_variables(
+            items,
+            actual_values={"帳號": "override_u", "${PASSWORD}": ""},
+        )
+        assert resolved == {"USERNAME": "override_u", "PASSWORD": "default_p"}
+
+    def test_normalizes_equivalent_variable_names_before_applying_overrides(self):
+        from types import SimpleNamespace
+        from src.services.execution_service import _resolve_case_variables
+
+        items = [
+            SimpleNamespace(field_name="原始帳號", rf_variable="${USER_NAME}", field_value="first", row_index=0),
+            SimpleNamespace(field_name="登入帳號", rf_variable="${User Name}", field_value="second", row_index=1),
+            SimpleNamespace(field_name="LEGACY", rf_variable=None, field_value="", row_index=None),
+        ]
+        assert _resolve_case_variables(items, {"原始帳號": "覆寫"}) == {
+            "User Name": "覆寫",
+            "LEGACY": "",
+        }

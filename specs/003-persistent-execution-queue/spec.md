@@ -53,14 +53,15 @@
 1. **Given** 執行進行到第 3 個案例，**When** 使用者重新整理執行頁，**Then** 前 3 個案例的開始/完成事件重新出現，之後的事件持續即時推送
 2. **Given** EventSource 斷線重連並帶上 `Last-Event-ID`，**When** 重連成功，**Then** 只補送該 ID 之後的事件，不重複
 
-### User Story 4 - 取消排隊中的執行 (Priority: P3)
+### User Story 4 - 取消排隊中或執行中的工作 (Priority: P3)
 
-使用者可以取消自己觸發、仍在 `pending` 的執行。
+具編輯權限的使用者可取消排隊中的執行，或停止使用支援中止協定的遠端 Runner 工作。
 
 **Acceptance Scenarios**:
 
 1. **Given** 一筆 `pending` 執行，**When** editor 以上的使用者按「取消」，**Then** 狀態變為 `cancelled`，不會被 worker 取走
-2. **Given** 一筆 `running` 執行，**When** 使用者嘗試取消，**Then** 回 409（本功能不處理中止執行中的 robot 子程序）
+2. **Given** 一筆 `running` 執行使用支援取消的遠端 Runner，**When** 使用者取消，**Then** worker 停止派送，Runner 終止其程序群組，執行狀態變為 `cancelled`。若 Runner 未確認停止，執行狀態為 `interrupted`。
+3. **Given** 執行包含仍在運作的本機程序或舊版 Runner 工作，**When** 使用者嘗試取消，**Then** 回傳 409。
 
 ### Edge Cases
 
@@ -77,7 +78,7 @@
 
 - **FR-001**: 觸發清單執行或試跑時，系統 MUST 只建立 `pending` 記錄並回 202，不在請求內啟動執行
 - **FR-002**: 系統 MUST 在啟動時開啟一個背景 worker，依「試跑優先、再依建立時間」取出 `pending` 記錄執行
-- **FR-003**: 同時執行的數量 MUST 不超過 `EXECUTION_MAX_CONCURRENT`（預設 1）；單一清單內的 pabot 平行度仍由既有的 `max_workers` / `PARALLEL_MAX_WORKERS` 控制
+- **FR-003**: 每個 Linux Runner 同時執行的數量 MUST 不超過 `EXECUTION_MAX_CONCURRENT`（預設 1），每個 Windows Runner 同時僅執行一筆。清單跨 Runner 時須先取得所需額度，各群組完成時個別釋放；單一清單內的平行度仍由 `max_workers` / `PARALLEL_MAX_WORKERS` 控制。
 - **FR-004**: 觸發時 MUST 保存執行所需的參數快照（案例 ID 清單、平行設定、試跑的 RF code 覆寫、案例名稱）
 - **FR-005**: 後端啟動時 MUST 將所有 `running` 記錄改為 `interrupted`，並保留已寫入的 `case_results`
 - **FR-006**: 所有進度事件（`case_started`、`case_completed`、`pabot_started`、`execution_completed`、`execution_error` 等）MUST 依序寫入 DB，帶遞增序號
@@ -110,6 +111,5 @@
 
 ## Decisions
 
-1. 同時執行上限預設值為 1（2026-10-24 確認）；機器資源足夠可在 `.env` 調高 `EXECUTION_MAX_CONCURRENT`。
-   這是「同時跑幾筆執行（robot / pabot 子程序）」，仍只有一個 uvicorn 行程；單一清單內的 pabot 平行度另由 `max_workers` 控制。
+1. Linux Runner 各自的執行上限預設值為 1，可在 `.env` 設定 `EXECUTION_MAX_CONCURRENT`。後端維持單一 uvicorn 行程；單一清單的平行度由 `max_workers` 控制。
 2. 試跑優先於清單執行（2026-10-24 確認）。

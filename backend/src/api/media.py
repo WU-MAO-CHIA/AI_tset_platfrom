@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
 from src.core.config import get_settings
-from src.core.dependencies import get_current_user
+from src.core.dependencies import get_current_user_header_or_cookie
 from src.core.path_utils import safe_join
 
-router = APIRouter(prefix="/media", tags=["media"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/media", tags=["media"], dependencies=[Depends(get_current_user_header_or_cookie)])
 
 
 def _serve(base: str, *parts: str, not_found_detail: str = "File not found"):
@@ -21,7 +21,7 @@ def _serve(base: str, *parts: str, not_found_detail: str = "File not found"):
 @router.get("/attachments/{case_id}/{filename}", response_class=FileResponse)
 async def serve_attachment(case_id: str, filename: str):
     settings = get_settings()
-    return _serve(settings.media_root, case_id, filename)
+    return _serve(settings.media_root, "attachments", case_id, filename)
 
 
 @router.get("/results/{execution_id}/screenshots/{filename}", response_class=FileResponse)

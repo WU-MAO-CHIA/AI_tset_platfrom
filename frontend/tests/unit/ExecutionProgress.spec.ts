@@ -64,15 +64,17 @@ describe('ExecutionProgress', () => {
     expect(wrapper.emitted('completed')).toHaveLength(1)
   })
 
-  it('ignores a 409 when the run already started', async () => {
-    vi.mocked(executionApiModule.cancelExecution).mockRejectedValue({ response: { status: 409 } })
+  it('shows when the active Runner cannot cancel a run', async () => {
+    vi.mocked(executionApiModule.cancelExecution).mockRejectedValue({
+      response: { status: 409, data: { detail: { message: '目前無法取消此執行' } } },
+    })
     const wrapper = mountAs('editor')
-    push({ event: 'execution_queued', status: 'pending', ahead: 0 })
+    push({ event: 'execution_started', status: 'running' })
     await flushPromises()
 
     await wrapper.find('[data-testid="cancel-execution"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.error-message').exists()).toBe(false)
+    expect(wrapper.find('.error-message').text()).toContain('目前無法取消此執行')
   })
 
   it('stays on the page when the stream connection fails', async () => {

@@ -25,14 +25,27 @@ async def test_token_expiry_uses_minutes(monkeypatch):
     assert payload["exp"] - payload["iat"] == 600
 
 
-async def test_authenticated_request_returns_renewed_token(isolated_app, admin_headers):
+async def test_authenticated_request_returns_renewed_token_near_expiry(isolated_app):
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {"sub": "admin", "role": "admin", "iat": now - timedelta(minutes=9), "exp": now + timedelta(seconds=30)},
+        get_settings().jwt_secret_key, algorithm=ALGORITHM,
+    )
+    async with _client() as client:
+        r = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200
+    renewed = r.headers["X-Access-Token"]
+    assert renewed != token
+    assert decode_token(renewed)["sub"] == "admin"
+    assert f"access_token={renewed}" in r.headers["set-cookie"]
+
+
+async def test_fresh_token_does_not_rotate(isolated_app, admin_headers):
     async with _client() as client:
         r = await client.get("/api/v1/auth/me", headers=admin_headers)
     assert r.status_code == 200
-    renewed = r.headers["X-Access-Token"]
-    assert renewed != admin_headers["Authorization"][7:]
-    assert decode_token(renewed)["sub"] == "admin"
-    assert f"access_token={renewed}" in r.headers["set-cookie"]
+    assert "X-Access-Token" not in r.headers
+    assert "set-cookie" not in r.headers
 
 
 async def test_rejected_cookie_only_request_is_not_renewed(isolated_app):

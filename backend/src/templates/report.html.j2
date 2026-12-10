@@ -66,8 +66,10 @@
           {% if result.media %}
           <div class="media-list">
             {% for m in result.media %}
-            {% if m.media_type == 'screenshot' and m.file_path %}
-            <img src="/api/v1/{{ m.file_path }}" alt="Screenshot step {{ m.step_index }}" title="{{ m.step_name }}">
+            {% if m.inline_src %}
+            <img src="{{ m.inline_src }}" alt="測試截圖" title="{{ m.step_name or '' }}">
+            {% elif m.media_type == 'screenshot' %}
+            <span>此截圖無法嵌入離線報告。</span>
             {% endif %}
             {% endfor %}
           </div>

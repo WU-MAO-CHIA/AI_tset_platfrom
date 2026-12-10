@@ -1,4 +1,6 @@
+import base64
 import html
+import os
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -6,6 +8,18 @@ from typing import Optional
 
 from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
+from urllib.parse import quote, unquote
+
+from src.core.path_utils import safe_join
+
+
+_IMAGE_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp",
+}
+_VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
+_MAX_EMBEDDED_IMAGE_BYTES = 5 * 1024 * 1024
+_MAX_EMBEDDED_TOTAL_BYTES = 20 * 1024 * 1024
 
 
 def _parse_rf_timestamp(ts: str) -> Optional[datetime]:
@@ -26,6 +40,80 @@ def _ts_diff_ms(start: str, end: str) -> int:
 
 class ReportService:
     MAX_XML_BYTES = 5 * 1024 * 1024
+
+    def collect_media(self, directory: Path, reports_root: Path) -> list[dict]:
+        """Index files in a suite's output folder without copying the artifacts."""
+        reports_root = reports_root.resolve()
+        directory = directory.resolve()
+        if directory == reports_root or not directory.is_relative_to(reports_root):
+            return []
+        execution_id = directory.relative_to(reports_root).parts[0]
+        execution_dir = reports_root / execution_id
+        media = []
+        for parent, dirs, files in os.walk(directory):
+            dirs[:] = sorted(name for name in dirs if name not in {"libs", "robot_scripts", "pabot_results"})
+            for name in sorted(files):
+                path = Path(parent) / name
+                extension = path.suffix.lower()
+                if extension not in _IMAGE_TYPES and extension not in _VIDEO_EXTENSIONS:
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = quote(path.relative_to(execution_dir).as_posix())
+                media.append({
+                    "media_type": "screenshot" if extension in _IMAGE_TYPES else "video",
+                    "file_path": f"executions/{quote(execution_id)}/rf-report/{relative}",
+                })
+        return media
+
+    def collect_pabot_media(self, execution_dir: Path) -> dict[str, list[dict]]:
+        """Pabot writes one output.xml per suite under pabot_results."""
+        by_case: dict[str, list[dict]] = {}
+        for output in sorted((execution_dir / "pabot_results").glob("*/output.xml")):
+            try:
+                if output.is_symlink() or output.stat().st_size > self.MAX_XML_BYTES:
+                    continue
+                results = self.parse_per_test_results(output.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                continue
+            case_numbers = {result["case_number"] for result in results}
+            if len(case_numbers) == 1:
+                case_number = case_numbers.pop()
+                by_case.setdefault(case_number, []).extend(self.collect_media(output.parent, execution_dir.parent))
+        return by_case
+
+    def embed_screenshots(
+        self, case_results: list[dict], execution_id: str, reports_root: str, media_root: str,
+    ) -> None:
+        """Embed trusted raster types from this execution for offline HTML export."""
+        prefix = f"executions/{quote(execution_id)}/rf-report/"
+        legacy_prefix = f"media/results/{execution_id}/screenshots/"
+        remaining = _MAX_EMBEDDED_TOTAL_BYTES
+        for result in case_results:
+            for media in result["media"]:
+                if media["media_type"] != "screenshot" or not media.get("file_path"):
+                    continue
+                stored = media["file_path"]
+                try:
+                    if stored.startswith(prefix):
+                        path = safe_join(safe_join(reports_root, execution_id), unquote(stored[len(prefix):]))
+                    elif stored.startswith(legacy_prefix):
+                        base = safe_join(media_root, "results", execution_id, "screenshots")
+                        path = safe_join(base, unquote(stored[len(legacy_prefix):]))
+                    else:
+                        continue
+                    content_type = _IMAGE_TYPES.get(path.suffix.lower())
+                    limit = min(remaining, _MAX_EMBEDDED_IMAGE_BYTES)
+                    if not content_type or not path.is_file() or path.stat().st_size > limit:
+                        continue
+                    with path.open("rb") as image:
+                        data = image.read(limit + 1)
+                    if not data or len(data) > limit:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                media["inline_src"] = f"data:{content_type};base64,{base64.b64encode(data).decode('ascii')}"
+                remaining -= len(data)
 
     def _check_xml_size(self, xml_content: str) -> bool:
         return len(xml_content.encode("utf-8")) <= self.MAX_XML_BYTES

@@ -1,9 +1,17 @@
 import asyncio
+import json
 import os
+import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
+
+from robot.utils import normalize
+
+from src.models.execution_media import ExecutionMedia
+from src.services.report_service import ReportService
 
 
 def _resolve_venv_python() -> str:
@@ -21,59 +29,24 @@ def _resolve_venv_python() -> str:
 _PYTHON_EXE = _resolve_venv_python()
 
 
-def _load_backend_env() -> dict:
-    """Read backend/.env into a dict (does not mutate os.environ)."""
-    backend_root = Path(__file__).parent.parent.parent
-    env_path = backend_root / ".env"
-    values: dict = {}
-    if env_path.exists():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            values[key.strip()] = val.strip().strip('"').strip("'")
-    return values
-
-
-# 不得透傳給 Robot 子程序的敏感鍵（洩漏即 LLM 額度盜用 / JWT 偽造）。
-_SENSITIVE_ENV_KEYS = frozenset({
-    "JWT_SECRET_KEY", "JWT_SECRET", "SECRET_KEY",
-    "ADMIN_PASSWORD", "ADMIN_USERNAME",
-    "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
-    "DATABASE_URL", "RUNNER_TOKEN",
+_LOCAL_ROBOT_ENV = frozenset({
+    "PATH", "HOME", "LANG", "LC_ALL", "TZ", "DISPLAY", "WAYLAND_DISPLAY",
+    "XAUTHORITY", "XDG_RUNTIME_DIR", "PLAYWRIGHT_BROWSERS_PATH",
+    "PLAYWRIGHT_NODEJS_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
+    "TEMP", "TMP", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "SYSTEMDRIVE",
 })
 
 
-def _build_robot_env() -> dict:
-    """最小化子程序環境：PATH/系統必要變數 + 非敏感 .env，其餘透傳但過濾敏感鍵。"""
-    import logging as _logging
-    env: dict = {}
-    for k, v in os.environ.items():
-        if k.upper() in _SENSITIVE_ENV_KEYS:
-            continue
-        env[k] = v
-    try:
-        for k, v in _load_backend_env().items():
-            if k.upper() in _SENSITIVE_ENV_KEYS:
-                continue
-            # .env 僅允許非敏感的執行期開關覆寫（避免 PATH 劫持則不覆寫 PATH）。
-            if k.upper() in ("PATH", "PYTHONPATH", "SYSTEMROOT", "COMSPEC"):
-                continue
-            env.setdefault(k, v)
-    except Exception as exc:
-        _logging.getLogger(__name__).warning("load backend env for robot failed: %s", exc)
-    # 驗證碼關鍵字改呼叫後端 API 解碼（子程序沒有 LLM 金鑰），只給一個短期、只能解驗證碼的 token
+def _build_robot_env(*, remote: bool = False) -> dict[str, str]:
     from src.core.config import get_settings
     from src.core.security import create_captcha_token
+
+    env = {} if remote else {
+        key: value for key, value in os.environ.items() if key.upper() in _LOCAL_ROBOT_ENV
+    }
     env["AUTOTEST_API_URL"] = get_settings().internal_api_url
     env["AUTOTEST_CAPTCHA_TOKEN"] = create_captcha_token()
-    # 確保子程序找得到 python / 系統 dll
-    env.setdefault("PATH", os.environ.get("PATH", ""))
-    if os.name == "nt":
-        for k in ("SYSTEMROOT", "COMSPEC", "TEMP", "TMP"):
-            if k in os.environ:
-                env.setdefault(k, os.environ[k])
     return env
 
 
@@ -104,6 +77,71 @@ def _make_shared_dir(path: str) -> None:
 
 
 MAX_RF_CODE_BYTES = 200 * 1024  # trial-run / 上傳單檔上限外再加一道防線
+_CASE_VARIABLE_FILE = "case_variables.json"
+
+
+def _normalize_rf_var_name(raw: Optional[str]) -> Optional[str]:
+    """從 '${USERNAME}' / '$USERNAME' / 'USERNAME' 抽出合法 RF 變數名，不合法則回 None。"""
+    if not raw:
+        return None
+    name = raw.strip()
+    if name.startswith("${") and name.endswith("}"):
+        name = name[2:-1].strip()
+    elif name.startswith("$"):
+        name = name[1:].strip()
+    if not normalize(name, ignore="_") or any(ch in name for ch in ("\r", "\n", "\x00", "{", "}")):
+        return None
+    return name
+
+
+def _resolve_case_variables(test_data_items, actual_values: Optional[dict] = None) -> dict[str, str]:
+    """合併案例預設測資（TestData）與清單覆寫值（actual_values），回傳 {VAR_NAME: value}。"""
+    variables: dict[str, tuple[str, str]] = {}
+    name_to_var: dict[str, str] = {}
+
+    ordered = sorted(test_data_items or [], key=lambda td: (td.row_index is None, td.row_index or 0))
+    for td in ordered:
+        var_name = _normalize_rf_var_name(getattr(td, "rf_variable", None)) or _normalize_rf_var_name(
+            getattr(td, "field_name", None)
+        )
+        if not var_name:
+            continue
+        field_name = (getattr(td, "field_name", None) or "").strip()
+        if field_name:
+            name_to_var[field_name] = var_name
+        val = getattr(td, "field_value", None)
+        if val is not None:
+            variables[normalize(var_name, ignore="_")] = (var_name, str(val))
+
+    if isinstance(actual_values, dict):
+        for raw_key, raw_val in actual_values.items():
+            if raw_val is None or str(raw_val) == "":
+                continue
+            key_str = str(raw_key).strip()
+            var_name = name_to_var.get(key_str) or _normalize_rf_var_name(key_str)
+            if var_name:
+                key = normalize(var_name, ignore="_")
+                original_name = variables[key][0] if key in variables else var_name
+                variables[key] = (original_name, str(raw_val))
+
+    return dict(variables.values())
+
+
+def _read_disk_robot_script(settings, case_number: Optional[str]) -> Optional[str]:
+    if not case_number:
+        return None
+    script_path = os.path.join(settings.robot_scripts_dir, f"{case_number}.robot")
+    if os.path.exists(script_path):
+        with open(script_path, "r", encoding="utf-8") as f:
+            return f.read()
+    return None
+
+
+def _copy_report_tree(source: str, destination: str) -> None:
+    def ignore_links(directory: str, names: list[str]) -> list[str]:
+        return [name for name in names if os.path.islink(os.path.join(directory, name))]
+
+    shutil.copytree(source, destination, dirs_exist_ok=True, ignore=ignore_links)
 
 
 async def _run_robot_job(
@@ -114,6 +152,7 @@ async def _run_robot_job(
     timeout_sec: float,
     processes: int = 1,
     target=None,
+    case_variables: bool = False,
 ) -> dict:
     """在 workdir 執行 robot / pabot，輸出寫在 workdir/outputdir/output.xml。
 
@@ -124,24 +163,29 @@ async def _run_robot_job(
     """
     from src.core.config import get_settings
 
-    env = _build_robot_env()
     remote_url = getattr(target, "url", None)
     if remote_url or get_settings().execution_runner == "remote":
         from src.execution.runner_client import run_remote
 
         spec = {"tool": tool, "tests": tests, "outputdir": outputdir,
                 "timeout": int(timeout_sec), "processes": processes}
-        result = await run_remote(workdir, spec, env, url=remote_url,
+        if case_variables:
+            spec["case_variables"] = True
+        result = await run_remote(workdir, spec, _build_robot_env(remote=True), url=remote_url,
                                   token=target.token if remote_url else None)
         return {"timed_out": bool(result.get("timed_out")), "stderr": result.get("stderr_tail", "")}
 
     import subprocess
+    from src.execution.runner_client import unmanaged_process
 
+    env = _build_robot_env()
     if tool == "robot":
         args = [_PYTHON_EXE, "-m", "robot"]
     else:
         # pabot 5.x 沒有 __main__，python -m pabot 會直接失敗
         args = [_PYTHON_EXE, "-m", "pabot.pabot", "--processes", str(processes)]
+    if case_variables:
+        args += ["--variablefile", _CASE_VARIABLE_FILE]
     args += ["--outputdir", outputdir, "--output", "output.xml", "--nostatusrc", *tests]
     cmd = _robot_command(args, timeout_sec=max(1, timeout_sec - 5))
 
@@ -157,7 +201,8 @@ async def _run_robot_job(
                 "stderr": stderr}
 
     loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _run_sync)
+    with unmanaged_process():
+        return await loop.run_in_executor(None, _run_sync)
 
 def _with_overrides(params: dict, linux_environment_id: Optional[str],
                     windows_environment_id: Optional[str]) -> dict:
@@ -268,27 +313,41 @@ class ExecutionService:
 
     @staticmethod
     async def _execute_trial_bg(execution_id: str, source_case_id: str, rf_code: Optional[str] = None, case_name: Optional[str] = None,
-                                environment_id: Optional[str] = None) -> None:
+                                environment_id: Optional[str] = None, *,
+                                case_environments: Optional[dict[str, Optional[str]]] = None,
+                                release_environment: Optional[Callable[[str], None]] = None) -> None:
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
-        from src.repositories.test_case_repo import TestCaseRepository
+        from src.models.test_case import TestCase
 
         settings = get_settings()
         sink = EventSink(execution_id)
 
         target = None
         target_error: Optional[str] = None
+        db_rf_code: Optional[str] = None
+        case = None
         async with AsyncSessionLocal() as session:
-            case_repo = TestCaseRepository(session)
-            case = await case_repo.get(source_case_id)
+            res = await session.execute(
+                select(TestCase)
+                .options(selectinload(TestCase.test_data))
+                .where(TestCase.id == source_case_id, TestCase.is_deleted.is_(False))
+            )
+            case = res.scalar_one_or_none()
+            if case_environments is not None and source_case_id not in case_environments:
+                case = None
             if case:
                 from src.services.runner_environment_service import EnvironmentUnavailable, RunnerEnvironmentService
+                destination = (
+                    case_environments[source_case_id] if case_environments is not None
+                    else environment_id or case.runner_environment_id
+                )
                 try:
-                    target = await RunnerEnvironmentService(session).resolve(
-                        environment_id or case.runner_environment_id)
+                    target = await RunnerEnvironmentService(session).resolve(destination)
                 except EnvironmentUnavailable as exc:
                     target_error = str(exc)
             # DB-first read path (mirrors get_robot_script + trial-run guard)
-            db_rf_code: Optional[str] = None
             if case and not rf_code:
                 from src.repositories.robot_script_repo import RobotScriptRepository
                 _rec = await RobotScriptRepository(session).get_by_case_id(source_case_id)
@@ -303,13 +362,9 @@ class ExecutionService:
             return
 
         case_number = case.case_number
+        case_version = case.version or 1
         # Phase 27: Use provided rf_code if available, otherwise DB, otherwise file
-        robot_code: Optional[str] = rf_code or db_rf_code
-        if not robot_code:
-            script_path = os.path.join(settings.robot_scripts_dir, f"{case_number}.robot")
-            if os.path.exists(script_path):
-                with open(script_path, "r", encoding="utf-8") as f:
-                    robot_code = f.read()
+        robot_code: Optional[str] = rf_code or db_rf_code or _read_disk_robot_script(settings, case_number)
 
         await sink.emit({"event": "case_started", "execution_id": execution_id, "case_id": source_case_id, "case_number": case_number})
 
@@ -319,8 +374,11 @@ class ExecutionService:
         else:
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=source_case_id, robot_code=robot_code, timeout_sec=60, report_dest=_report_dest,
-                target=target,
+                target=target, variables=_resolve_case_variables(case.test_data),
             )
+
+        if release_environment and case_environments and (env_id := case_environments.get(source_case_id)):
+            release_environment(env_id)
 
         case_status = result.get("status", "error")
         passed = 1 if case_status == "passed" else 0
@@ -349,13 +407,14 @@ class ExecutionService:
                 id=generate_uuid(),
                 execution_id=execution_id,
                 test_case_id=source_case_id,
-                case_version=1,
+                case_version=case_version,
                 status=case_status,
                 elapsed_ms=result.get("elapsed_ms", 0),
                 failure_message=result.get("failure_message"),
                 position=0,
                 **_environment_fields(target),
             )
+            cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
             session.add(cr)
 
             # Phase 27: Create trial run result message
@@ -369,7 +428,10 @@ class ExecutionService:
                     "status": case_status,
                     "elapsed_ms": result.get("elapsed_ms", 0),
                     "error_message": result.get("failure_message") or "",
-                    "screenshot_paths": result.get("screenshots", [])
+                    "screenshot_paths": [
+                        media["file_path"] for media in result.get("media", [])
+                        if media["media_type"] == "screenshot"
+                    ],
                 })
             )
             session.add(trial_result_msg)
@@ -459,9 +521,15 @@ class ExecutionService:
 
     @staticmethod
     async def _execute_all_cases_bg(execution_id: str, case_ids: list[str], max_workers: int,
-                                    environment_overrides: Optional[dict] = None) -> None:
+                                    environment_overrides: Optional[dict] = None, *,
+                                    case_environments: Optional[dict[str, Optional[str]]] = None,
+                                    release_environment: Optional[Callable[[str], None]] = None) -> None:
+        from sqlalchemy import select
+        from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
-        from src.repositories.test_case_repo import TestCaseRepository
+        from src.models.checklist_item import ChecklistItem
+        from src.models.robot_script import RobotScript
+        from src.models.test_case import TestCase
         from src.services.runner_environment_service import EnvironmentUnavailable, RunnerEnvironmentService
 
         settings = get_settings()
@@ -472,26 +540,70 @@ class ExecutionService:
         groups: dict[str, list[str]] = {}
         targets: dict[str, object] = {}
         unavailable: dict[str, str] = {}  # case_id → 無法執行的原因
+        case_number_map: dict[str, str] = {}
+        case_scripts: dict[str, Optional[str]] = {}
+        case_versions: dict[str, int] = {}
+        case_variables: dict[str, dict[str, str]] = {}
+
         async with AsyncSessionLocal() as session:
-            case_repo = TestCaseRepository(session)
             env_service = RunnerEnvironmentService(session)
-            case_number_map: dict[str, str] = {}
             case_envs: dict[str, Optional[str]] = {}
+            cases_by_id: dict[str, TestCase] = {}
+            if case_ids:
+                res = await session.execute(
+                    select(TestCase)
+                    .options(selectinload(TestCase.test_data))
+                    .where(TestCase.id.in_(case_ids), TestCase.is_deleted.is_(False))
+                )
+                for c in res.scalars().all():
+                    cases_by_id[c.id] = c
+
+            # DB 內的 RF 腳本（source of truth），缺失才退回磁碟
+            db_scripts: dict[str, str] = {}
+            if cases_by_id:
+                sr = await session.execute(
+                    select(RobotScript).where(RobotScript.test_case_id.in_(list(cases_by_id)))
+                )
+                for rec in sr.scalars().all():
+                    if rec.rf_code and rec.rf_code.strip():
+                        db_scripts[rec.test_case_id] = rec.rf_code
+
+            # 清單項的 actual_values 覆寫值（依 ExecutionRecord.checklist_id 查詢）
+            actual_values_by_case: dict[str, dict] = {}
+            exec_row = await session.get(ExecutionRecord, execution_id)
+            if exec_row and exec_row.checklist_id:
+                ci_res = await session.execute(
+                    select(ChecklistItem).where(ChecklistItem.checklist_id == exec_row.checklist_id)
+                )
+                for ci in ci_res.scalars().all():
+                    if ci.actual_values:
+                        try:
+                            parsed_av = json.loads(ci.actual_values)
+                            if isinstance(parsed_av, dict):
+                                actual_values_by_case[ci.test_case_id] = parsed_av
+                        except (ValueError, TypeError):
+                            pass
+
             for cid in case_ids:
-                case = await case_repo.get(cid)
-                if case:
+                case = cases_by_id.get(cid)
+                if case and (case_environments is None or cid in case_environments):
                     case_number_map[cid] = case.case_number
                     case_envs[cid] = case.runner_environment_id
-            kinds = await env_service.kinds({e for e in case_envs.values() if e})
+                    case_versions[cid] = case.version or 1
+                    case_scripts[cid] = db_scripts.get(cid) or _read_disk_robot_script(settings, case.case_number)
+                    if case_scripts[cid]:
+                        case_variables[cid] = _resolve_case_variables(case.test_data, actual_values_by_case.get(cid))
+
+            destinations = case_environments
+            if destinations is None:
+                destinations = await env_service.route_cases(case_envs, environment_overrides)
             failures: dict[Optional[str], str] = {}
             for cid in case_ids:
                 if cid not in case_envs:
                     # 案例已刪除：沿用原本的行為，交給內建環境回報「尚無 RF 程式碼」
                     groups.setdefault("__missing__", []).append(cid)
                     continue
-                default_env = case_envs[cid]
-                kind = kinds.get(default_env) if default_env else None
-                env_id = environment_overrides.get(kind, default_env) if kind else default_env
+                env_id = destinations[cid]
                 if env_id not in targets and env_id not in failures:
                     try:
                         targets[env_id] = await env_service.resolve(env_id)
@@ -502,30 +614,49 @@ class ExecutionService:
                 else:
                     groups.setdefault(env_id, []).append(cid)
 
+        if release_environment and case_environments:
+            for env_id in set(case_environments.values()) - groups.keys():
+                if env_id:
+                    release_environment(env_id)
+
         positions = {cid: idx for idx, cid in enumerate(case_ids)}
 
         async def run_group(env_id: str, group: list[str]) -> tuple[int, int, int]:
             target = targets.get(env_id)
-            # 桌面只有一個，windows 環境一律依序執行
-            use_pabot = (max_workers > 1 and len(group) > 1
-                         and getattr(target, "kind", "linux") == "linux")
-            if use_pabot:
+            workers = max_workers if getattr(target, "kind", "linux") == "linux" else 1
+            # Pabot 的命令列變數會套用到整批 suite。有測資時，每個案例需用自己的 Robot 程序。
+            if (workers > 1 and len(group) > 1 and len(groups) == 1
+                    and not any(case_variables.get(cid) for cid in group)):
                 return await ExecutionService._run_pabot(
-                    execution_id, group, case_number_map, max_workers, settings, sink,
-                    target=target, positions=positions,
+                    execution_id, group, case_number_map, workers, settings, sink,
+                    target=target, positions=positions, case_scripts=case_scripts, case_versions=case_versions,
                 )
-            return await ExecutionService._run_sequential(
-                execution_id, group, case_number_map, settings, sink, target=target, positions=positions,
+            return await ExecutionService._run_individual_cases(
+                execution_id, group, case_number_map, settings, sink, target=target,
+                positions=positions, case_scripts=case_scripts, case_versions=case_versions,
+                case_variables=case_variables, max_workers=workers,
             )
 
+        async def run_reserved_group(env_id: str, group: list[str]) -> tuple[int, int, int]:
+            try:
+                return await run_group(env_id, group)
+            finally:
+                if release_environment:
+                    release_environment(env_id)
+
         try:
-            outcomes = await asyncio.gather(*(run_group(e, g) for e, g in groups.items()))
+            outcomes = await asyncio.gather(
+                *(run_reserved_group(e, g) for e, g in groups.items()), return_exceptions=True,
+            )
+            for outcome in outcomes:
+                if isinstance(outcome, BaseException):
+                    raise outcome
             passed = sum(o[0] for o in outcomes)
             failed = sum(o[1] for o in outcomes)
             total = sum(o[2] for o in outcomes)
             if unavailable:
                 await ExecutionService._record_unavailable(
-                    execution_id, unavailable, case_number_map, positions, sink)
+                    execution_id, unavailable, case_number_map, case_versions, positions, sink)
                 failed += len(unavailable)
                 total += len(unavailable)
         except Exception as exc:
@@ -569,6 +700,7 @@ class ExecutionService:
         execution_id: str,
         reasons: dict[str, str],
         case_number_map: dict[str, str],
+        case_versions: dict[str, int],
         positions: dict[str, int],
         sink: EventSink,
     ) -> None:
@@ -579,7 +711,8 @@ class ExecutionService:
         async with AsyncSessionLocal() as session:
             for cid, reason in reasons.items():
                 session.add(CaseResult(
-                    id=generate_uuid(), execution_id=execution_id, test_case_id=cid, case_version=1,
+                    id=generate_uuid(), execution_id=execution_id, test_case_id=cid,
+                    case_version=case_versions.get(cid, 1),
                     status="error", elapsed_ms=0, failure_message=reason, position=positions.get(cid, 0),
                 ))
             await session.commit()
@@ -591,7 +724,7 @@ class ExecutionService:
             })
 
     @staticmethod
-    async def _run_sequential(
+    async def _run_individual_cases(
         execution_id: str,
         case_ids: list[str],
         case_number_map: dict[str, str],
@@ -599,43 +732,32 @@ class ExecutionService:
         sink: EventSink,
         target=None,
         positions: Optional[dict[str, int]] = None,
+        *,
+        case_scripts: dict[str, Optional[str]],
+        case_versions: dict[str, int],
+        case_variables: dict[str, dict[str, str]],
+        max_workers: int,
     ) -> tuple[int, int, int]:
         passed = 0
         failed = 0
 
-        for idx, case_id in enumerate(case_ids):
-            position = positions.get(case_id, idx) if positions else idx
+        async def run_case(case_id: str, position: int) -> dict:
             case_number = case_number_map.get(case_id)
-            await sink.emit({
-                "event": "case_started",
-                "execution_id": execution_id,
-                "case_id": case_id,
-                "case_number": case_number or "",
-            })
-
-            robot_code: Optional[str] = None
-            if case_number:
-                script_path = os.path.join(settings.robot_scripts_dir, f"{case_number}.robot")
-                if os.path.exists(script_path):
-                    with open(script_path, "r", encoding="utf-8") as f:
-                        robot_code = f.read()
-
-            _report_dest = os.path.join(
+            report_dest = os.path.join(
                 settings.execution_reports_dir, execution_id, case_number or f"case_{position}"
             )
-            result = await ExecutionService._run_single_case_with_timeout(
+            return await ExecutionService._run_single_case_with_timeout(
                 case_id=case_id,
-                robot_code=robot_code,
+                robot_code=case_scripts.get(case_id),
                 timeout_sec=300,
-                report_dest=_report_dest,
+                report_dest=report_dest,
                 target=target,
+                variables=case_variables.get(case_id),
             )
 
+        async def record_result(case_id: str, position: int, result: dict) -> None:
+            case_number = case_number_map.get(case_id)
             case_status = result.get("status", "error")
-            if case_status == "passed":
-                passed += 1
-            else:
-                failed += 1
 
             async with AsyncSessionLocal() as session:
                 from src.models.case_result import CaseResult
@@ -644,13 +766,14 @@ class ExecutionService:
                     id=generate_uuid(),
                     execution_id=execution_id,
                     test_case_id=case_id,
-                    case_version=1,
+                    case_version=case_versions.get(case_id, 1),
                     status=case_status,
                     elapsed_ms=result.get("elapsed_ms", 0),
                     failure_message=result.get("failure_message"),
                     position=position,
                     **_environment_fields(target),
                 )
+                cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
                 session.add(cr)
                 await session.commit()
 
@@ -664,7 +787,71 @@ class ExecutionService:
                 "message": result.get("failure_message") or "",
             })
 
+        for offset in range(0, len(case_ids), max_workers):
+            batch = case_ids[offset:offset + max_workers]
+            batch_positions = [(positions or {}).get(cid, idx) for idx, cid in enumerate(batch, offset)]
+            for cid in batch:
+                await sink.emit({
+                    "event": "case_started",
+                    "execution_id": execution_id,
+                    "case_id": cid,
+                    "case_number": case_number_map.get(cid, ""),
+                })
+            results = await asyncio.gather(
+                *(run_case(cid, pos) for cid, pos in zip(batch, batch_positions)), return_exceptions=True,
+            )
+            for cid, pos, result in zip(batch, batch_positions, results):
+                if isinstance(result, BaseException):
+                    raise result
+                await record_result(cid, pos, result)
+                if result.get("status") == "passed":
+                    passed += 1
+                else:
+                    failed += 1
+
         return passed, failed, len(case_ids)
+
+    @staticmethod
+    async def _record_missing_scripts(
+        execution_id: str,
+        missing_case_ids: list[str],
+        case_number_map: dict[str, str],
+        positions: Optional[dict[str, int]],
+        case_versions: Optional[dict[str, int]],
+        target,
+        sink: EventSink,
+    ) -> None:
+        """在 pabot 平行執行中，補寫無 RF 腳本案例的 skipped CaseResult 與事件。"""
+        if not missing_case_ids:
+            return
+        from src.models.base import generate_uuid
+        from src.models.case_result import CaseResult
+
+        reason = "尚無 RF 程式碼（請先透過 AI 對話生成或上傳）"
+        async with AsyncSessionLocal() as session:
+            for idx, cid in enumerate(missing_case_ids):
+                session.add(CaseResult(
+                    id=generate_uuid(),
+                    execution_id=execution_id,
+                    test_case_id=cid,
+                    case_version=(case_versions or {}).get(cid, 1),
+                    status="skipped",
+                    elapsed_ms=0,
+                    failure_message=reason,
+                    position=positions.get(cid, idx) if positions else idx,
+                    **_environment_fields(target),
+                ))
+            await session.commit()
+        for cid in missing_case_ids:
+            await sink.emit({
+                "event": "case_completed",
+                "execution_id": execution_id,
+                "case_id": cid,
+                "case_number": case_number_map.get(cid, ""),
+                "status": "skipped",
+                "elapsed_ms": 0,
+                "message": reason,
+            })
 
     @staticmethod
     async def _run_pabot(
@@ -676,24 +863,36 @@ class ExecutionService:
         sink: EventSink,
         target=None,
         positions: Optional[dict[str, int]] = None,
+        case_scripts: Optional[dict[str, Optional[str]]] = None,
+        case_versions: Optional[dict[str, int]] = None,
     ) -> tuple[int, int, int]:
-        robot_files: list[str] = []
-        case_number_to_id: dict[str, str] = {v: k for k, v in case_number_map.items()}
+        resolved_scripts: list[tuple[str, str, str]] = []  # (case_id, case_number, rf_code)
+        missing_case_ids: list[str] = []
+        case_number_to_id: dict[str, str] = {}
 
         for cid in case_ids:
             case_number = case_number_map.get(cid)
             if case_number:
-                script_path = os.path.join(settings.robot_scripts_dir, f"{case_number}.robot")
-                if os.path.exists(script_path):
-                    robot_files.append(script_path)
+                case_number_to_id[case_number] = cid
+            if case_scripts is not None and cid in case_scripts:
+                code = case_scripts[cid]
+            else:
+                code = _read_disk_robot_script(settings, case_number)
+            if case_number and code:
+                resolved_scripts.append((cid, case_number, code))
+            else:
+                missing_case_ids.append(cid)
 
-        if not robot_files:
+        if not resolved_scripts:
+            await ExecutionService._record_missing_scripts(
+                execution_id, missing_case_ids, case_number_map, positions, case_versions, target, sink
+            )
             return 0, len(case_ids), len(case_ids)
 
         await sink.emit({
             "event": "pabot_started",
             "execution_id": execution_id,
-            "total": len(robot_files),
+            "total": len(resolved_scripts),
             "processes": max_workers,
         })
 
@@ -708,16 +907,19 @@ class ExecutionService:
             # 維持 robot_scripts/../libs 的相對位置，${CURDIR}/../libs 照常可用
             scripts_dir = os.path.join(tmp_dir, "robot_scripts")
             os.makedirs(scripts_dir, exist_ok=True)
-            for path in robot_files:
-                _shutil.copy(path, scripts_dir)
+            tests: list[str] = []
+            for _cid, case_number, rf_code in resolved_scripts:
+                dest_file = os.path.join(scripts_dir, f"{case_number}.robot")
+                with open(dest_file, "w", encoding="utf-8") as f:
+                    f.write(rf_code)
+                tests.append(f"robot_scripts/{case_number}.robot")
             libs_dir = os.path.join(os.path.dirname(os.path.abspath(settings.robot_scripts_dir)), "libs")
             if os.path.isdir(libs_dir):
-                _shutil.copytree(libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
+                await asyncio.to_thread(_shutil.copytree, libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
             for d in (tmp_dir, output_dir, scripts_dir):
                 _make_shared_dir(d)
             output_xml = os.path.join(output_dir, "output.xml")
 
-            tests = [f"robot_scripts/{os.path.basename(p)}" for p in robot_files]
             try:
                 job = await _run_robot_job(tmp_dir, "pabot", tests, "results", timeout_sec=600,
                                            processes=max_workers, target=target)
@@ -735,8 +937,10 @@ class ExecutionService:
             passed = 0
             failed = 0
 
+            if os.path.isdir(output_dir):
+                await asyncio.to_thread(_copy_report_tree, output_dir, report_dest)
+
             if os.path.exists(output_xml):
-                from src.services.report_service import ReportService
                 with open(output_xml, "r", encoding="utf-8") as f:
                     xml_content = f.read()
 
@@ -758,16 +962,19 @@ class ExecutionService:
                             agg["failure_message"] = test_result.get("failure_message")
 
                 cr_rows: list[dict] = []
+                recorded_cids: set[str] = set()
                 for idx, (cn, agg) in enumerate(per_case.items()):
                     cid = case_number_to_id.get(cn, "")
                     status = agg["status"]
                     if cid:
+                        recorded_cids.add(cid)
                         if status == "passed":
                             passed += 1
                         else:
                             failed += 1
                         cr_rows.append({
                             "test_case_id": cid,
+                            "case_version": (case_versions or {}).get(cid, 1),
                             "status": status,
                             "elapsed_ms": agg["elapsed_ms"],
                             "failure_message": agg["failure_message"],
@@ -785,6 +992,7 @@ class ExecutionService:
                     })
 
                 if cr_rows:
+                    media_by_case = await asyncio.to_thread(report.collect_pabot_media, Path(report_dest))
                     async with AsyncSessionLocal() as session:
                         from src.models.case_result import CaseResult
                         from src.models.base import generate_uuid
@@ -792,29 +1000,37 @@ class ExecutionService:
                             session.add(CaseResult(
                                 id=generate_uuid(),
                                 execution_id=execution_id,
-                                case_version=1,
+                                media=[
+                                    ExecutionMedia(**media) for media in
+                                    media_by_case.get(case_number_map[row["test_case_id"]], [])
+                                ],
                                 **row,
                             ))
                         await session.commit()
 
-                # 沒有 .robot 檔或未出現在 output.xml 的案例一律計為失敗
-                failed += len(case_ids) - len(cr_rows)
+                # 沒有 .robot 檔或未出現在 output.xml 的案例一律計為失敗並寫入結果
+                unrecorded_missing = [cid for cid in missing_case_ids if cid not in recorded_cids]
+                if unrecorded_missing:
+                    await ExecutionService._record_missing_scripts(
+                        execution_id, unrecorded_missing, case_number_map, positions, case_versions, target, sink
+                    )
+                failed += len(case_ids) - len(recorded_cids)
             else:
                 stderr_text = stderr_bytes.decode("utf-8", errors="replace") if stderr_bytes else ""
-                failed = len(robot_files)
+                failed = len(case_ids)
+                if missing_case_ids:
+                    await ExecutionService._record_missing_scripts(
+                        execution_id, missing_case_ids, case_number_map, positions, case_versions, target, sink
+                    )
                 await sink.emit({
                     "event": "pabot_error",
                     "execution_id": execution_id,
                     "message": f"pabot 執行失敗：{stderr_text[:200]}",
                 })
 
-            if os.path.isdir(output_dir):
-                if os.path.exists(report_dest):
-                    _shutil.rmtree(report_dest)
-                _shutil.copytree(output_dir, report_dest)
         finally:
             if tmp_dir and os.path.exists(tmp_dir):
-                _shutil.rmtree(tmp_dir, ignore_errors=True)
+                await asyncio.to_thread(_shutil.rmtree, tmp_dir, ignore_errors=True)
 
         return passed, failed, len(case_ids)
 
@@ -825,6 +1041,7 @@ class ExecutionService:
         timeout_sec: float,
         report_dest: Optional[str] = None,
         target=None,
+        variables: Optional[dict[str, str]] = None,
     ) -> dict:
         if robot_code is None:
             return {"status": "skipped", "elapsed_ms": 0, "failure_message": "尚無 RF 程式碼（請先透過 AI 對話生成或上傳）"}
@@ -846,20 +1063,30 @@ class ExecutionService:
             real_libs_dir = os.path.join(os.path.dirname(get_settings().robot_scripts_dir), "libs")
             if os.path.isdir(real_libs_dir):
                 import shutil as _shutil
-                _shutil.copytree(real_libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
+                await asyncio.to_thread(_shutil.copytree, real_libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
 
             try:
+                variable_file = Path(tmp_dir) / _CASE_VARIABLE_FILE
+                if variables:
+                    variable_file.write_text(json.dumps(variables, ensure_ascii=False), encoding="utf-8")
                 result = await asyncio.wait_for(
-                    ExecutionService._execute_robot_subprocess(robot_file, output_xml, timeout_sec, target=target),
+                    ExecutionService._execute_robot_subprocess(
+                        robot_file, output_xml, timeout_sec, target=target, case_variables=bool(variables),
+                    ),
                     # 內層自己會在逾時後回報；這裡只是最後防線（含 runner 傳輸與等待忙碌的 Windows runner）
                     timeout=timeout_sec + 140 + _RUNNER_BUSY_WAIT_SEC,
                 )
             except asyncio.TimeoutError:
                 return {"status": "timeout", "elapsed_ms": int(timeout_sec * 1000), "failure_message": "Execution timed out"}
+            finally:
+                if variables:
+                    variable_file.unlink(missing_ok=True)
 
             if report_dest:
-                import shutil as _shutil
-                _shutil.copytree(tmp_dir, report_dest, dirs_exist_ok=True)
+                await asyncio.to_thread(_copy_report_tree, tmp_dir, report_dest)
+                result["media"] = await asyncio.to_thread(
+                    ReportService().collect_media, Path(report_dest), Path(get_settings().execution_reports_dir),
+                )
 
             return result
 
@@ -869,15 +1096,17 @@ class ExecutionService:
         output_xml: str,
         timeout_sec: float,
         target=None,
+        case_variables: bool = False,
     ) -> dict:
         import time
         start_ms = int(time.time() * 1000)
 
         workdir = os.path.dirname(os.path.abspath(output_xml))
-        test = os.path.relpath(os.path.abspath(robot_file), workdir)
+        test = Path(os.path.relpath(os.path.abspath(robot_file), workdir)).as_posix()
         try:
             job = await asyncio.wait_for(
-                _run_robot_job(workdir, "robot", [test], ".", timeout_sec, target=target),
+                _run_robot_job(workdir, "robot", [test], ".", timeout_sec, target=target,
+                               case_variables=case_variables),
                 timeout=timeout_sec + 130 + _RUNNER_BUSY_WAIT_SEC,
             )
         except asyncio.TimeoutError:

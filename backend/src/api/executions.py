@@ -1,12 +1,13 @@
 import asyncio
 import json
 import os
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import get_settings
@@ -20,10 +21,9 @@ from src.core.dependencies import (
 from src.core.path_utils import safe_join
 from src.execution.events import fetch_events_after
 from src.execution.recovery import TERMINAL_STATUSES
-from src.execution.worker import emit_queue_positions
+from src.execution.worker import emit_queue_positions, get_worker
 from src.models.execution_event import ExecutionEvent
 from src.models.case_result import CaseResult
-from src.models.execution_media import ExecutionMedia
 from src.models.execution_record import ExecutionRecord
 from src.repositories.execution_repo import ExecutionRepository
 from src.services.report_service import ReportService
@@ -107,30 +107,56 @@ async def get_execution(execution_id: str, db: AsyncSession = Depends(get_db)):
     dependencies=[Depends(require_editor_or_above)],
 )
 async def cancel_execution(execution_id: str, db: AsyncSession = Depends(get_db)):
-    # 只取消排隊中的執行；條件式 UPDATE 與 worker 領取互斥，不會取消到剛被領走的記錄。
-    # 執行中的 robot 子程序不在此處理，回 409。
+    final_status = "cancelled"
+    event_name = "execution_cancelled"
+    message = "已取消排隊"
     result = await db.execute(
         update(ExecutionRecord)
         .where(ExecutionRecord.id == execution_id, ExecutionRecord.status == "pending")
-        .values(status="cancelled")
+        .values(status=final_status, finished_at=datetime.now())
     )
     if result.rowcount == 0:
+        # SQLite 的 UPDATE 即使沒命中，也要先釋放交易再等待執行緒停止。
+        await db.rollback()
         record = await ExecutionRepository(db).get(execution_id)
         if record is None:
             raise HTTPException(status_code=404, detail={"error": "not_found"})
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "not_pending", "status": record.status},
+        status = record.status
+        await db.rollback()
+        cancellation = get_worker().request_cancellation(execution_id) if status == "running" else None
+        if cancellation is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "not_cancellable", "status": status, "message": "目前無法取消此執行"},
+            )
+        task, control = cancellation
+        await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+        message = "已取消執行"
+        if control.cancellation_unconfirmed:
+            final_status = "interrupted"
+            event_name = "execution_interrupted"
+            message = "執行已中斷，Runner 未確認停止"
+        result_count = select(func.count()).select_from(CaseResult).where(CaseResult.execution_id == execution_id)
+        result = await db.execute(
+            update(ExecutionRecord)
+            .where(ExecutionRecord.id == execution_id, ExecutionRecord.status == "running")
+            .values(
+                status=final_status, finished_at=datetime.now(),
+                passed_count=result_count.where(CaseResult.status == "passed").scalar_subquery(),
+                failed_count=result_count.where(CaseResult.status != "passed").scalar_subquery(),
+            )
         )
+        if result.rowcount == 0:
+            return await get_execution(execution_id, db)
 
     db.add(ExecutionEvent(
         execution_id=execution_id,
-        event="execution_cancelled",
+        event=event_name,
         payload={
-            "event": "execution_cancelled",
+            "event": event_name,
             "execution_id": execution_id,
-            "status": "cancelled",
-            "message": "已取消排隊",
+            "status": final_status,
+            "message": message,
             "__done__": True,
         },
     ))
@@ -147,12 +173,11 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
     if record is None:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
-    from sqlalchemy.orm import joinedload
-    from src.models.test_case import TestCase
+    from sqlalchemy.orm import joinedload, selectinload
 
     result = await db.execute(
         select(CaseResult)
-        .options(joinedload(CaseResult.test_case))
+        .options(joinedload(CaseResult.test_case), selectinload(CaseResult.media))
         .where(CaseResult.execution_id == execution_id)
         .order_by(CaseResult.position)
     )
@@ -160,12 +185,9 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
 
     items = []
     for cr in case_results:
-        media_result = await db.execute(
-            select(ExecutionMedia).where(ExecutionMedia.case_result_id == cr.id).order_by(ExecutionMedia.step_index)
-        )
         media_items = [
             {"id": m.id, "media_type": m.media_type, "file_path": m.file_path, "step_index": m.step_index}
-            for m in media_result.scalars().all()
+            for m in cr.media
         ]
         tc = cr.test_case
         items.append({
@@ -184,8 +206,6 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
 
 
 _SSE_POLL_INTERVAL_SEC = 1.0
-# 連續無新事件的上限（約 15 分鐘）；pabot 只在整批結束後才送案例事件，最長 600 秒
-_SSE_MAX_IDLE_TICKS = 900
 
 
 def _parse_last_event_id(value: str | None) -> int:
@@ -227,7 +247,7 @@ async def stream_execution(
 
         idle_ticks = 0
         saw_terminal = False
-        while idle_ticks < _SSE_MAX_IDLE_TICKS:
+        while True:
             async with AsyncSessionLocal() as poll_session:
                 events = await fetch_events_after(poll_session, execution_id, last_id)
                 current = None if events else await ExecutionRepository(poll_session).get(execution_id)
@@ -259,9 +279,6 @@ async def stream_execution(
                 yield ": keep-alive\n\n"
             await asyncio.sleep(_SSE_POLL_INTERVAL_SEC)
 
-        # NOTE: only reached on a genuine timeout, never after a clean finish.
-        yield f"data: {json.dumps({'event': 'execution_error', 'execution_id': execution_id, 'message': '執行逾時'})}\n\n"
-
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
@@ -276,11 +293,11 @@ async def export_report(execution_id: str, db: AsyncSession = Depends(get_db)):
     if record is None:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
-    from sqlalchemy.orm import joinedload
+    from sqlalchemy.orm import joinedload, selectinload
 
     result = await db.execute(
         select(CaseResult)
-        .options(joinedload(CaseResult.test_case))
+        .options(joinedload(CaseResult.test_case), selectinload(CaseResult.media))
         .where(CaseResult.execution_id == execution_id)
         .order_by(CaseResult.position)
     )
@@ -288,12 +305,9 @@ async def export_report(execution_id: str, db: AsyncSession = Depends(get_db)):
 
     case_result_dicts = []
     for cr in case_results:
-        media_result = await db.execute(
-            select(ExecutionMedia).where(ExecutionMedia.case_result_id == cr.id)
-        )
         media_list = [
             {"media_type": m.media_type, "file_path": m.file_path, "step_index": m.step_index, "step_name": m.step_name}
-            for m in media_result.scalars().all()
+            for m in cr.media
         ]
         case_result_dicts.append({
             "case_name": cr.test_case.name if cr.test_case else cr.test_case_id,
@@ -317,7 +331,15 @@ async def export_report(execution_id: str, db: AsyncSession = Depends(get_db)):
     }
 
     report_service = ReportService()
-    html_content = report_service.export_report(execution_data, case_result_dicts)
+    settings = get_settings()
+
+    def render_offline_report():
+        report_service.embed_screenshots(
+            case_result_dicts, execution_id, settings.execution_reports_dir, settings.media_root,
+        )
+        return report_service.export_report(execution_data, case_result_dicts)
+
+    html_content = await asyncio.to_thread(render_offline_report)
 
     return HTMLResponse(
         content=html_content,

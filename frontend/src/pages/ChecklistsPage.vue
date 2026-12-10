@@ -144,7 +144,7 @@ async function fetchChecklists() {
 
 async function handleCreate() {
   if (!newName.value) return
-  await createChecklist({ name: newName.value, created_by: authStore.username ?? '', case_ids: [] })
+  await createChecklist({ name: newName.value, case_ids: [] })
   newName.value = ''
   showCreate.value = false
   await fetchChecklists()

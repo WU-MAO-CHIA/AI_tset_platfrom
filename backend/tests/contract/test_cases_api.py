@@ -39,6 +39,8 @@ class TestCreateCase:
         assert data["version"] == 1
         assert "id" in data
         assert "created_at" in data
+        detail = await client.get(f"/api/v1/cases/{data['id']}", headers=auth_headers)
+        assert detail.json()["created_by"] == "admin"
 
     async def test_create_case_generates_unique_case_numbers(self, client, valid_case_payload):
         first = await client.post("/api/v1/cases", json=valid_case_payload)
@@ -60,6 +62,7 @@ class TestUpdateCase:
         response = await client.put(f"/api/v1/cases/{case_id}", json=update_payload)
         assert response.status_code == 200
         assert response.json()["version"] == 2
+        assert response.json()["modified_by"] == "admin"
 
     async def test_update_nonexistent_case_returns_404(self, client):
         response = await client.put("/api/v1/cases/nonexistent-id", json={"name": "x", "main_steps": "x", "created_by": "t"})
@@ -87,6 +90,22 @@ class TestPreviewRF:
     async def test_preview_rf_missing_steps_returns_422(self, client):
         response = await client.post("/api/v1/cases/preview-rf", json={"llm_model": "claude-sonnet-4-6"})
         assert response.status_code == 422
+
+
+async def test_category_rename_updates_existing_case(client, valid_case_payload):
+    category = await client.post("/api/v1/admin/system-categories", json={"name": "CategoryBefore"})
+    assert category.status_code == 201
+    case = await client.post(
+        "/api/v1/cases", json={**valid_case_payload, "system_category": "CategoryBefore"},
+    )
+    assert case.status_code == 201
+    response = await client.put(
+        f"/api/v1/admin/system-categories/{category.json()['id']}", json={"name": "CategoryAfter"},
+    )
+    assert response.status_code == 200
+    updated = await client.get(f"/api/v1/cases/{case.json()['id']}")
+    assert updated.json()["system_category"] == "CategoryAfter"
+    assert updated.json()["case_number"] == case.json()["case_number"]
 
 
 class TestDeleteCase:

@@ -7,13 +7,13 @@
 | 功能 | 說明 |
 |------|------|
 | 測試案例與清單 | 建立案例（可用 AI 補齊步驟、上傳 RF 腳本），組成清單後一次執行；清單列表顯示每份清單最近 10 次的結果條 |
-| 執行佇列 | 執行請求存進資料庫排隊，重啟後端不會遺失；同時執行的數量由 `EXECUTION_MAX_CONCURRENT`（預設 1）控制，試跑優先於清單。執行中可取消，即時進度從資料庫讀取 |
+| 執行佇列 | 執行請求存進資料庫排隊，試跑優先於同一 Runner 的清單。各 Linux Runner 的並行上限由 `EXECUTION_MAX_CONCURRENT`（預設 1）控制，Windows Runner 固定一次一筆。即時進度從資料庫讀取 |
 | 排程執行（`/schedules`） | 為清單設定每天、每週或固定間隔（至少 15 分鐘）自動執行。後端停機錯過的排程補跑一次；上一輪還在跑就跳過這一輪。時區由 `SCHEDULE_TIMEZONE`（預設 `Asia/Taipei`）設定，`SCHEDULE_ENABLED=false` 可關閉 |
 | 監控儀表板（`/dashboard`） | 僅管理員可見，顯示目前佇列、執行中的測試與排程狀態 |
 | 驗證碼辨識 | RF 腳本中的 CAPTCHA 關鍵字交給後端呼叫 LLM 辨識，執行測試的環境不需要 LLM 金鑰 |
 | 隔離執行（runner 容器） | Docker 部署時，測試腳本在獨立的 `runner` 容器以低權限使用者執行，碰不到後端的金鑰與資料庫 |
 | 執行環境（`/runner-environments`） | 管理員登記多台 runner（Linux 容器或 Windows 主機，token 加密保存），內建的 `runner` 容器顯示為「預設容器」。案例選擇預設環境，試跑、清單執行與排程可改選同類型的其他環境；清單中不同環境的案例會同時在各自的環境執行。Windows 主機安裝見 [docs/windows-runner.md](docs/windows-runner.md) |
-| 帳號與權限 | admin / editor / viewer 三種角色；登入閒置 `JWT_EXPIRE_MINUTES`（預設 10 分鐘）未操作會自動登出，有操作就自動續期 |
+| 帳號與權限 | admin / editor / viewer 三種角色；登入權杖效期為 `JWT_EXPIRE_MINUTES`（預設 10 分鐘），接近到期時由通過驗證的 API 請求續期 |
 
 ### 安全性設定
 
@@ -181,8 +181,10 @@ DATABASE_URL=sqlite+aiosqlite:///./data/autotest.db
 MEDIA_ROOT=./data/media
 ROBOT_SCRIPTS_DIR=./robot_scripts
 PARALLEL_MAX_WORKERS=5
-# 同時執行幾筆清單／試跑，其餘排隊（試跑優先）；單一清單內的平行度由 PARALLEL_MAX_WORKERS 限制
+# 每個 Linux Runner 可同時執行幾筆清單／試跑；Windows Runner 一次一筆
 EXECUTION_MAX_CONCURRENT=1
+# 選填：清理已結束的清單（含排程）報告與媒體。執行摘要及案例結果保留供統計。
+# CHECKLIST_REPORT_RETENTION_DAYS=90
 # 排程時間的時區（IANA 名稱）；SCHEDULE_ENABLED=false 可關閉排程器
 SCHEDULE_TIMEZONE=Asia/Taipei
 SCHEDULE_ENABLED=true

@@ -59,7 +59,7 @@ describe('DashboardPage', () => {
     const wrapper = await mountPage()
     const text = wrapper.text()
 
-    expect(wrapper.find('[data-testid="stat-running"]').text()).toContain('/ 2')
+    expect(wrapper.find('[data-testid="stat-running"]').text()).toBe('執行中1')
     expect(wrapper.find('[data-testid="stat-schedules"]').text()).toContain('/ 3')
     expect(wrapper.find('[data-testid="table-running"]').text()).toContain('排程：nightly')
     expect(wrapper.find('[data-testid="table-pending"]').text()).toContain('試跑：登入測試')

@@ -32,9 +32,9 @@ def _start_agent(token: str):
     calls: list[list[str]] = []
     real_run_job = agent.run_job
 
-    def recording_run_job(job_spec, archive, run_as):
+    def recording_run_job(job_spec, archive, run_as, output, control=None):
         calls.append(list(job_spec["tests"]))
-        return real_run_job(job_spec, archive, run_as)
+        return real_run_job(job_spec, archive, run_as, output, control)
 
     agent.run_job = recording_run_job
     agent.Handler.token = token
@@ -66,7 +66,7 @@ async def _setup(maker, other_url, enabled=True):
         await session.flush()
         cases = []
         for number, env_id in (("R-001", BUILTIN_ENVIRONMENT_ID), ("R-002", env.id), ("R-003", BUILTIN_ENVIRONMENT_ID)):
-            case = TestCase(case_number=number, name=number, main_steps="x", created_by="t",
+            case = TestCase(case_number=number, name=number, main_steps="x", created_by="t", version=4,
                             runner_environment_id=env_id)
             session.add(case)
             cases.append(case)
@@ -120,6 +120,7 @@ async def test_disabled_environment_marks_cases_as_error(isolated_app, runners):
 
     rows, record = await _results(isolated_app, execution_id)
     assert [r.status for r in rows] == ["passed", "error", "passed"]
+    assert [r.case_version for r in rows] == [4, 4, 4]
     assert "已停用" in rows[1].failure_message
     assert runners["other_calls"] == []
     assert (record.status, record.failed_count, record.total_count) == ("failed", 1, 3)

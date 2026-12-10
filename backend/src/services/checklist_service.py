@@ -22,8 +22,8 @@ class ChecklistService:
     async def get_with_items(self, checklist_id: str) -> Optional[TestChecklist]:
         return await self._cl_repo.get_with_items(checklist_id)
 
-    async def update_checklist(self, checklist_id: str, name: str, created_by: str) -> Optional[TestChecklist]:
-        return await self._cl_repo.update(checklist_id, name=name, created_by=created_by)
+    async def update_checklist(self, checklist_id: str, name: str) -> Optional[TestChecklist]:
+        return await self._cl_repo.update(checklist_id, name=name)
 
     async def delete_checklist(self, checklist_id: str) -> bool:
         checklist = await self._cl_repo.get(checklist_id)

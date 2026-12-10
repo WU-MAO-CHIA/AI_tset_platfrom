@@ -1,4 +1,7 @@
-"""spec 003 第一階段：啟動時把殘留的 running 執行標為 interrupted。"""
+"""執行復原與過期試跑清理。"""
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
@@ -96,3 +99,69 @@ async def test_startup_hook_swallows_errors(monkeypatch):
 def test_interrupted_is_terminal():
     assert "interrupted" in TERMINAL_STATUSES
     assert "running" not in TERMINAL_STATUSES and "pending" not in TERMINAL_STATUSES
+
+
+async def test_trial_retention_purges_only_old_terminal_trials(isolated_app):
+    from src.core.config import get_settings
+    from src.models.case_result import CaseResult
+    from src.models.execution_media import ExecutionMedia
+    from src.models.test_case import TestCase
+    from src.models.test_checklist import TestChecklist
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    old = cutoff - timedelta(days=1)
+    async with isolated_app() as session:
+        case = TestCase(case_number="retention-001", name="Retention", main_steps="1", created_by="admin")
+        checklist = TestChecklist(name="Retention", created_by="admin")
+        session.add_all([case, checklist])
+        await session.flush()
+        session.add_all([
+            ExecutionRecord(id="old-trial", source_case_id=case.id, execution_type="trial_run", status="failed", created_at=old),
+            ExecutionRecord(id="old-active", source_case_id=case.id, execution_type="trial_run", status="running", created_at=old),
+            ExecutionRecord(
+                id="old-checklist", checklist_id=checklist.id, execution_type="checklist",
+                status="completed", created_at=old, finished_at=old,
+            ),
+        ])
+        await session.flush()
+        session.add(CaseResult(
+            id="expired-case", execution_id="old-trial", test_case_id=case.id, case_version=1, status="failed",
+            media=[ExecutionMedia(id="expired-media", media_type="screenshot")],
+        ))
+        session.add(CaseResult(
+            id="checklist-case", execution_id="old-checklist", test_case_id=case.id, case_version=1, status="passed",
+            media=[ExecutionMedia(id="checklist-media", media_type="screenshot")],
+        ))
+        await session.commit()
+
+    settings = get_settings()
+    roots = (Path(settings.execution_reports_dir), Path(settings.media_root) / "results")
+    for root in roots:
+        for execution_id in ("old-trial", "old-active", "old-checklist"):
+            path = root / execution_id
+            path.mkdir(parents=True)
+            (path / "artifact.txt").write_text("test", encoding="utf-8")
+
+    await main_module._purge_expired_trials(cutoff)
+    await main_module._purge_expired_trials(cutoff)
+
+    assert await _statuses(isolated_app) == {
+        "old-trial": "deleted", "old-active": "running", "old-checklist": "completed",
+    }
+    async with isolated_app() as session:
+        assert await session.get(CaseResult, "expired-case") is None
+        assert await session.get(ExecutionMedia, "expired-media") is None
+    for root in roots:
+        assert not (root / "old-trial").exists()
+        assert (root / "old-active").is_dir()
+        assert (root / "old-checklist").is_dir()
+
+    await main_module._purge_expired_checklist_reports(cutoff)
+
+    async with isolated_app() as session:
+        assert (await session.get(ExecutionRecord, "old-checklist")).status == "completed"
+        assert (await session.get(CaseResult, "checklist-case")).status == "passed"
+        assert await session.get(ExecutionMedia, "checklist-media") is None
+    for root in roots:
+        assert not (root / "old-checklist").exists()
+        assert (root / "old-active").is_dir()

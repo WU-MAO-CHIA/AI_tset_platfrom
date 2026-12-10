@@ -130,14 +130,6 @@ class TestCaseRepository(BaseRepository[TestCase]):
         existing suffix in test_cases so pre-existing rows (created before
         the sequence mechanism, or after a sequence reset) can never collide.
         """
-        # Create sequence table if not exists (SQLite compatible)
-        await self.session.execute(text("""
-            CREATE TABLE IF NOT EXISTS case_number_sequences (
-                prefix VARCHAR(100) PRIMARY KEY,
-                last_number INTEGER NOT NULL DEFAULT 0
-            )
-        """))
-
         # Seed from existing data when this prefix has no sequence row yet.
         # Escape LIKE wildcards so prefixes containing %/_ only match literally.
         # Race-safe: concurrent first-use inserts are absorbed by ON CONFLICT DO NOTHING.

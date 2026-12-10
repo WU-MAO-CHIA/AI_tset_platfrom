@@ -63,21 +63,27 @@ def test_env_cannot_override_protected_keys():
 
 def test_extract_rejects_path_traversal(tmp_path):
     with pytest.raises(agent.JobError):
-        agent._safe_extract(_zip({"../escape.txt": "x"}), str(tmp_path))
+        agent._safe_extract(io.BytesIO(_zip({"../escape.txt": "x"})), str(tmp_path))
     assert not (tmp_path.parent / "escape.txt").exists()
 
 
 def test_run_job_returns_outputs():
-    result, archive = agent.run_job({"tool": "robot", "tests": ["robot_scripts/t.robot"], "timeout": 60},
-                                    _zip({"robot_scripts/t.robot": PASS_ROBOT}), run_as="")
+    archive = io.BytesIO()
+    result = agent.run_job(
+        {"tool": "robot", "tests": ["robot_scripts/t.robot"], "timeout": 60},
+        io.BytesIO(_zip({"robot_scripts/t.robot": PASS_ROBOT})), run_as="", output=archive,
+    )
     assert result["returncode"] == 0 and not result["timed_out"]
-    names = zipfile.ZipFile(io.BytesIO(archive)).namelist()
+    names = zipfile.ZipFile(archive).namelist()
     assert "output.xml" in names and "log.html" in names
 
 
 def test_run_job_timeout_kills_process():
-    result, _ = agent.run_job({"tool": "robot", "tests": ["s.robot"], "timeout": 2},
-                              _zip({"s.robot": "*** Test Cases ***\nS\n    Sleep    60s\n"}), run_as="")
+    result = agent.run_job(
+        {"tool": "robot", "tests": ["s.robot"], "timeout": 2},
+        io.BytesIO(_zip({"s.robot": "*** Test Cases ***\nS\n    Sleep    60s\n"})),
+        run_as="", output=io.BytesIO(),
+    )
     assert result["timed_out"] and result["elapsed_ms"] < 15000
 
 

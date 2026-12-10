@@ -82,6 +82,24 @@ class TestStatusMapping:
 
 
 class TestMediaPathExtraction:
+    def test_pabot_media_is_indexed_by_suite_source(self, tmp_path):
+        execution_dir = tmp_path / "execution"
+        for idx, case in enumerate(("CASE-1", "CASE-2")):
+            suite_dir = execution_dir / "pabot_results" / str(idx)
+            suite_dir.mkdir(parents=True)
+            (suite_dir / "output.xml").write_text(
+                f'<robot><suite source="robot_scripts/{case}.robot">'
+                '<test><status status="PASS"/></test></suite></robot>',
+                encoding="utf-8",
+            )
+            (suite_dir / "capture.png").write_bytes(b"png")
+        media = ReportService().collect_pabot_media(execution_dir)
+        assert media["CASE-1"] == [{
+            "file_path": "executions/execution/rf-report/pabot_results/0/capture.png",
+            "media_type": "screenshot",
+        }]
+        assert media["CASE-2"][0]["file_path"].endswith("/1/capture.png")
+
     def test_extract_screenshot_paths(self):
         xml = """<?xml version="1.0"?>
 <robot generator="Robot 7.0"><suite name="S"><test id="s1-t1" name="T">

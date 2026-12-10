@@ -98,9 +98,6 @@ import { caseApi } from '../../services/caseApi'
 import {
   BUILTIN_ENVIRONMENT_ID, kindOf, listEnvironments, type RunnerEnvironment,
 } from '../../services/runnerEnvironmentApi'
-import { useAuthStore } from '../../stores/authStore'
-
-const authStore = useAuthStore()
 
 const props = defineProps<{
   caseId?: string
@@ -198,7 +195,6 @@ async function onSubmit() {
     const payload = {
       ...fields,
       main_steps: effectiveMainSteps.value,
-      created_by: authStore.username ?? '',
       // null 表示尚未重新選擇，後端視為不變
       ...(runner_environment_id ? { runner_environment_id } : {}),
     }

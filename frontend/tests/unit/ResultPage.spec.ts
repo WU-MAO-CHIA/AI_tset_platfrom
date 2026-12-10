@@ -77,7 +77,32 @@ describe('ResultPage', () => {
     const iframe = wrapper.find('iframe.rf-iframe')
     expect(iframe.exists()).toBe(true)
     expect(iframe.attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/report.html')
+    expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox')
     expect(wrapper.find('[data-testid="rf-report-missing"]').exists()).toBe(false)
+  })
+
+  it('falls back to root report.html for parallel checklist executions', async () => {
+    vi.mocked(executionApiModule.getExecution).mockResolvedValue({
+      ...EXECUTION,
+      source_case_id: null,
+      checklist_id: 'cl-1',
+      parallel_mode: true,
+      max_workers: 2,
+      status: 'completed',
+    } as any)
+    vi.mocked(executionApiModule.getExecutionResults).mockResolvedValue({ items: ITEMS, total: 1 } as any)
+    vi.mocked(executionApiModule.getRfReportStatus)
+      .mockResolvedValueOnce({ available: false } as any)
+      .mockResolvedValueOnce({ available: true } as any)
+
+    const wrapper = mount(ResultPage)
+    await flushPromises()
+
+    expect(executionApiModule.getRfReportStatus).toHaveBeenNthCalledWith(1, 'exec-1', 'MMA-001/report.html')
+    expect(executionApiModule.getRfReportStatus).toHaveBeenNthCalledWith(2, 'exec-1', 'report.html')
+    const iframe = wrapper.find('iframe.rf-iframe')
+    expect(iframe.exists()).toBe(true)
+    expect(iframe.attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/report.html')
   })
 
   it('treats a cancelled execution as finished and explains why', async () => {

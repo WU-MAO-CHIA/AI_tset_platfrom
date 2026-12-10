@@ -179,9 +179,6 @@
         <label>清單名稱
           <input v-model="editName" class="modal-input" />
         </label>
-        <label>建立人員
-          <input v-model="editCreatedBy" class="modal-input" />
-        </label>
         <div class="modal-actions">
           <button class="btn-secondary" @click="editModalOpen = false">取消</button>
           <button class="btn-primary" @click="saveEdit">儲存</button>
@@ -234,7 +231,6 @@ const loading = ref(false)
 const errorMsg = ref('')
 const editModalOpen = ref(false)
 const editName = ref('')
-const editCreatedBy = ref('')
 
 // test_data expand/collapse state
 const expandedRows = ref<Set<string>>(new Set())
@@ -309,7 +305,6 @@ async function fetchChecklist() {
 function openEditModal() {
   if (!checklist.value) return
   editName.value = checklist.value.name
-  editCreatedBy.value = checklist.value.created_by
   editModalOpen.value = true
 }
 
@@ -317,7 +312,7 @@ async function saveEdit() {
   if (!checklist.value) return
   errorMsg.value = ''
   try {
-    const updated = await updateChecklist(checklist.value.id, editName.value, editCreatedBy.value)
+    const updated = await updateChecklist(checklist.value.id, editName.value)
     checklist.value = { ...checklist.value, ...updated }
     editModalOpen.value = false
   } catch {

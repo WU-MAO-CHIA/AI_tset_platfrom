@@ -56,7 +56,7 @@ class CaseCreateRequest(BaseModel):
     precondition_steps: Optional[str] = None
     system_category: Optional[str] = None
     tags: Optional[list[str]] = None
-    created_by: str
+    created_by: Optional[str] = None  # 舊客戶端可傳入，稽核資料以登入者為準
     test_data: Optional[list[CaseTestDataInput]] = None
     runner_environment_id: Optional[str] = None  # 未指定時為內建環境（spec 005）
 
@@ -68,13 +68,9 @@ class CaseUpdateRequest(BaseModel):
     precondition_steps: Optional[str] = None
     system_category: Optional[str] = None
     tags: Optional[list[str]] = None
-    created_by: str  # used as modified_by
+    created_by: Optional[str] = None
     test_data: Optional[list[CaseTestDataInput]] = None  # full-replace; None = no change
     runner_environment_id: Optional[str] = None  # None = no change
-
-
-class CaseDeleteRequest(BaseModel):
-    deleted_by: str
 
 
 class AICompleteRequest(BaseModel):
@@ -240,6 +236,7 @@ class AttachmentResponse(BaseModel):
     filename: Optional[str] = None
     url: Optional[str] = None
     file_size_bytes: Optional[int] = None
+    download_url: Optional[str] = None
 
 
 class AttachmentListItem(AttachmentResponse):
@@ -394,9 +391,10 @@ async def list_categories(session: AsyncSession = Depends(get_db)):
     return {"items": [c.name for c in cats]}
 
 
-@router.post("", status_code=201, response_model=CaseCreateResponse, dependencies=[Depends(require_editor_or_above)])
+@router.post("", status_code=201, response_model=CaseCreateResponse)
 async def create_case(
     body: CaseCreateRequest,
+    current_user=Depends(require_editor_or_above),
     service: CaseService = Depends(get_case_service),
     session: AsyncSession = Depends(get_db),
 ):
@@ -406,7 +404,7 @@ async def create_case(
         case = await service.create(
             name=body.name,
             main_steps=body.main_steps,
-            created_by=body.created_by,
+            created_by=current_user.username,
             description=body.description,
             precondition_steps=body.precondition_steps,
             system_category=body.system_category,
@@ -501,10 +499,11 @@ async def get_case_execution_history(
     }
 
 
-@router.put("/{case_id}", response_model=CaseDetailResponse, dependencies=[Depends(require_editor_or_above)])
+@router.put("/{case_id}", response_model=CaseDetailResponse)
 async def update_case(
     case_id: str,
     body: CaseUpdateRequest,
+    current_user=Depends(require_editor_or_above),
     service: CaseService = Depends(get_case_service),
     session: AsyncSession = Depends(get_db),
 ):
@@ -513,7 +512,7 @@ async def update_case(
     try:
         await service.update(
             case_id,
-            modified_by=body.created_by,
+            modified_by=current_user.username,
             name=body.name,
             main_steps=body.main_steps,
             description=body.description,
@@ -548,14 +547,14 @@ async def update_case(
     return serialize_case_detail(case)
 
 
-@router.delete("/{case_id}", response_model=SuccessResponse, dependencies=[Depends(require_editor_or_above)])
+@router.delete("/{case_id}", response_model=SuccessResponse)
 async def delete_case(
     case_id: str,
-    body: CaseDeleteRequest,
+    current_user=Depends(require_editor_or_above),
     service: CaseService = Depends(get_case_service),
 ):
     try:
-        result = await service.soft_delete(case_id, deleted_by=body.deleted_by)
+        result = await service.soft_delete(case_id, deleted_by=current_user.username)
         return result
     except ValueError as e:
         msg = str(e)
@@ -878,7 +877,15 @@ async def upload_attachment(
         "filename": attachment.filename,
         "url": attachment.url,
         "file_size_bytes": attachment.file_size_bytes,
+        "download_url": _attachment_download_url(case_id, attachment.file_path),
     }
+
+
+def _attachment_download_url(case_id: str, file_path: Optional[str]) -> Optional[str]:
+    if not file_path:
+        return None
+    stored_name = os.path.basename(file_path.replace("\\", "/"))
+    return f"/api/v1/media/attachments/{case_id}/{stored_name}" if stored_name else None
 
 
 def _serialize_attachment(a) -> dict:
@@ -890,6 +897,7 @@ def _serialize_attachment(a) -> dict:
         "url": a.url,
         "file_size_bytes": a.file_size_bytes,
         "mime_type": a.mime_type,
+        "download_url": _attachment_download_url(a.test_case_id, a.file_path),
     }
 
 
@@ -935,9 +943,15 @@ async def delete_attachment(
 async def import_test_data_preview(
     case_id: str,
     file: UploadFile = File(...),
-    session: AsyncSession = Depends(get_db),
+    service: CaseService = Depends(get_case_service),
 ):
-    from src.services.file_parser_service import FileParserService
+    from src.services.file_parser_service import FileParserService, store_pending_import
+
+    try:
+        await service.get(case_id)
+    except ValueError:
+        raise HTTPException(404, detail={"error": "not_found", "message": "案例不存在"})
+
     parser = FileParserService()
     data = await file.read()
     try:
@@ -948,6 +962,7 @@ async def import_test_data_preview(
             raise HTTPException(413, detail={"error": "file_too_large", "message": "檔案大小超過限制 (最大 10MB)"})
         raise HTTPException(400, detail={"error": msg, "message": "檔案解析失敗"})
 
+    store_pending_import(case_id, result["import_token"], result["columns"], result["_rows"])
     return {
         "preview": result["preview"],
         "total_rows": result["total_rows"],
@@ -962,10 +977,33 @@ async def import_test_data_preview(
 async def confirm_import_test_data(
     case_id: str,
     body: ConfirmImportRequest,
+    service: CaseService = Depends(get_case_service),
     session: AsyncSession = Depends(get_db),
 ):
-    # In production, use a cache/token store; here we accept import via re-parse
-    return {"imported_count": 0, "message": "Import confirmed (token-based storage not yet implemented)"}
+    from sqlalchemy import func
+    from src.services.file_parser_service import consume_pending_import, rows_to_test_data
+
+    try:
+        await service.get(case_id)
+    except ValueError:
+        raise HTTPException(404, detail={"error": "not_found", "message": "案例不存在"})
+
+    pending = consume_pending_import(case_id, body.import_token)
+    if pending is None:
+        raise HTTPException(400, detail={"error": "invalid_import_token", "message": "匯入驗證碼無效或已過期，請重新上傳檔案"})
+
+    max_idx = (await session.execute(
+        select(func.max(TestData.row_index)).where(TestData.test_case_id == case_id)
+    )).scalar_one_or_none()
+    start_index = (max_idx + 1) if max_idx is not None else 0
+
+    rows = rows_to_test_data(pending["columns"], pending["rows"], body.import_token, start_index=start_index)
+    session.add_all([
+        TestData(id=generate_uuid(), test_case_id=case_id, **item)
+        for item in rows
+    ])
+    await session.flush()
+    return {"imported_count": len(rows), "message": f"成功匯入 {len(rows)} 筆測試資料"}
 
 
 @router.put(

@@ -29,7 +29,7 @@
       </div>
 
       <div v-if="execution?.status === 'cancelled'" class="interrupted-notice" data-testid="cancelled-notice">
-        此執行在排隊中被取消，沒有執行任何案例。
+        此執行已取消。
       </div>
 
       <div v-if="caseResults.length" class="case-results" data-testid="case-results">
@@ -62,11 +62,11 @@
           </div>
           <iframe
             v-if="reportAvailable"
-            :key="`report-${rfReportPrefix}`"
-            :src="`/api/v1/executions/${executionId}/rf-report/${rfReportPrefix}report.html`"
+            :key="`report-${reportPath}`"
+            :src="`/api/v1/executions/${executionId}/rf-report/${reportPath}`"
             class="rf-iframe"
             title="RF 測試報告"
-            sandbox="allow-same-origin"
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           />
           <div v-else class="rf-report-placeholder" data-testid="rf-report-missing">
             尚無 RF 測試報告{{ missingReason ? `：${missingReason}` : '' }}
@@ -95,6 +95,7 @@ const execution = ref<ExecutionRecord | null>(null)
 const caseResults = ref<CaseResultItem[]>([])
 const selectedReportCase = ref<string>('')
 const reportAvailable = ref(false)
+const reportPath = ref<string>('report.html')
 const missingReason = ref('')
 
 // trial run → 報告在根目錄；checklist → 報告在 {case_number}/ 子目錄
@@ -173,9 +174,22 @@ function statusLabel(status: string): string {
 async function checkReportAvailable() {
   reportAvailable.value = false
   missingReason.value = ''
+  const primary = `${rfReportPrefix.value}report.html`
   try {
-    const res = await getRfReportStatus(executionId.value, `${rfReportPrefix.value}report.html`)
-    reportAvailable.value = res.available
+    const res = await getRfReportStatus(executionId.value, primary)
+    if (res.available) {
+      reportPath.value = primary
+      reportAvailable.value = true
+      return
+    }
+    if (execution.value?.parallel_mode && primary !== 'report.html') {
+      const rootRes = await getRfReportStatus(executionId.value, 'report.html')
+      if (rootRes.available) {
+        reportPath.value = 'report.html'
+        reportAvailable.value = true
+        return
+      }
+    }
   } catch {
     reportAvailable.value = false
   }

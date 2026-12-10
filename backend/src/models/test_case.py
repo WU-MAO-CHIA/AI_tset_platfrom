@@ -7,6 +7,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base, TimestampMixin
 
 
+class CaseNumberSequence(Base):
+    __tablename__ = "case_number_sequences"
+
+    prefix: Mapped[str] = mapped_column(String(100), primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+
 class TestCase(Base, TimestampMixin):
     __tablename__ = "test_cases"
 

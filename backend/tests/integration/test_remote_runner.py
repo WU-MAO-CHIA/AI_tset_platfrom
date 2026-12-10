@@ -34,11 +34,67 @@ def runner(monkeypatch):
 
 
 async def test_trial_run_executes_on_runner(runner, tmp_path):
-    code = "*** Test Cases ***\nRemote\n    Should Be Equal    %{AUTOTEST_API_URL}    " + get_settings().internal_api_url + "\n"
+    code = (
+        "*** Variables ***\n${VALUE}    old\n"
+        "*** Test Cases ***\nRemote\n"
+        "    Should Be Equal    %{AUTOTEST_API_URL}    " + get_settings().internal_api_url + "\n"
+        "    Should Be Equal    ${VALUE}    測資\n"
+    )
     report = tmp_path / "report"
-    result = await ExecutionService._run_single_case_with_timeout("case-1", code, 60, report_dest=str(report))
+    result = await ExecutionService._run_single_case_with_timeout(
+        "case-1", code, 60, report_dest=str(report), variables={"VALUE": "測資"},
+    )
     assert result["status"] == "passed", result
     assert (report / "log.html").exists() and (report / "output.xml").exists()
+    assert not (report / runner.CASE_VARIABLE_FILE).exists()
+
+
+async def test_runner_without_variable_support_does_not_receive_job(runner, monkeypatch):
+    requests = []
+
+    def legacy_health(handler):
+        handler._reply(200, b'{"status":"ok","authorized":true}')
+
+    def record_job_request(handler):
+        requests.append(handler.path)
+        handler._error(400, "job should not have been sent")
+
+    monkeypatch.setattr(runner.Handler, "do_GET", legacy_health)
+    monkeypatch.setattr(runner.Handler, "do_POST", record_job_request)
+    code = "*** Test Cases ***\nKeep Defaults\n    Pass\n"
+    result = await ExecutionService._run_single_case_with_timeout(
+        "case-1", code, 60, variables={"VALUE": "new"},
+    )
+    assert result["status"] == "error"
+    assert "變數檔" in result["failure_message"]
+    assert requests == []
+
+
+async def test_cancelling_backend_task_stops_remote_process(runner):
+    import asyncio
+
+    code = "*** Test Cases ***\nLong Job\n    Sleep    60s\n"
+    task = asyncio.create_task(ExecutionService._run_single_case_with_timeout("case-1", code, 70))
+
+    async def wait_until_running():
+        while True:
+            with runner._active_lock:
+                if any(control.process is not None for control in runner._job_controls.values()):
+                    return
+            await asyncio.sleep(0.02)
+
+    try:
+        await asyncio.wait_for(wait_until_running(), timeout=10)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    async def wait_until_free():
+        while runner._active_jobs:
+            await asyncio.sleep(0.02)
+
+    await asyncio.wait_for(wait_until_free(), timeout=10)
 
 
 async def test_pabot_job_executes_on_runner(runner, tmp_path):
@@ -80,7 +136,7 @@ def test_extract_ignores_paths_outside_workdir(tmp_path):
         zf.writestr("ok/output.xml", "<robot/>")
     work = tmp_path / "work"
     work.mkdir()
-    runner_client._extract(buf.getvalue(), str(work))
+    runner_client._extract(buf, str(work))
     assert (work / "ok" / "output.xml").exists()
     assert not (tmp_path / "escape.txt").exists()
     assert not os.path.exists("/abs.txt")

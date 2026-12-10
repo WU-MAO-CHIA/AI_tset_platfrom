@@ -27,7 +27,7 @@
       <div class="screenshot-gallery">
         <div v-for="(path, idx) in result.screenshot_paths" :key="idx" class="screenshot-item">
           <img
-            :src="`/api/v1/media/${path}`"
+            :src="path.startsWith('executions/') ? `/api/v1/${path}` : `/api/v1/media/${path}`"
             :alt="`Screenshot ${idx + 1}`"
             class="screenshot-thumb"
             @click="showFullImage(path)"

@@ -210,6 +210,18 @@ class RunnerEnvironmentService:
             kinds.update(dict(result.all()))
         return kinds
 
+    async def route_cases(
+        self, defaults: dict[str, Optional[str]], overrides: dict[str, str],
+    ) -> dict[str, Optional[str]]:
+        """套用清單改選的環境。無預設環境的案例仍需重新選擇。"""
+        if not overrides:
+            return defaults
+        kinds = await self.kinds({env_id for env_id in defaults.values() if env_id})
+        return {
+            case_id: overrides.get(kinds.get(env_id), env_id)
+            for case_id, env_id in defaults.items()
+        }
+
     async def require_selectable(self, environment_id: str) -> str:
         """案例要設定的預設環境必須存在且啟用；回傳其類型。"""
         if environment_id == BUILTIN_ENVIRONMENT_ID:

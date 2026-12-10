@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import hmac
-import io
 import json
 import logging
 import os
@@ -33,6 +32,7 @@ import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import PurePosixPath
+from typing import BinaryIO
 
 IS_WINDOWS = os.name == "nt"
 if not IS_WINDOWS:
@@ -44,6 +44,9 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024      # 腳本 + libs
 MAX_OUTPUT_BYTES = 300 * 1024 * 1024     # 報告、截圖、影片
 MAX_TIMEOUT_SEC = 900
 MAX_PROCESSES = 16
+CASE_VARIABLE_FILE = "case_variables.json"
+_ENV_FILE = ".runner-env.json"
+_ARCHIVE_ENV_KEYS = {"AUTOTEST_API_URL", "AUTOTEST_CAPTCHA_TOKEN"}
 TAIL_CHARS = 2000
 
 # 不接受後端覆寫的環境變數（避免改掉 runner 端的執行環境）
@@ -102,6 +105,11 @@ def build_argv(spec: dict, python: str = sys.executable, windows: bool = IS_WIND
         processes = max(1, min(processes, MAX_PROCESSES))
         # pabot 5.x 沒有 __main__
         argv = [python, "-m", "pabot.pabot", "--processes", str(processes)]
+    case_variables = spec.get("case_variables", False)
+    if not isinstance(case_variables, bool) or (case_variables and (tool != "robot" or len(tests) != 1)):
+        raise JobError("case_variables requires a single robot suite")
+    if case_variables:
+        argv += ["--variablefile", CASE_VARIABLE_FILE]
     argv += ["--outputdir", outputdir, "--output", "output.xml", "--nostatusrc", *tests]
     return argv, timeout
 
@@ -128,9 +136,9 @@ def build_env(job_env: dict, home: str, windows: bool = IS_WINDOWS) -> dict:
     return env
 
 
-def _safe_extract(data: bytes, dest: str) -> None:
+def _safe_extract(archive: BinaryIO, dest: str) -> None:
     try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
+        zf = zipfile.ZipFile(archive)
     except zipfile.BadZipFile:
         raise JobError("body must be a zip archive")
     total = 0
@@ -151,10 +159,9 @@ def _safe_extract(data: bytes, dest: str) -> None:
                 shutil.copyfileobj(src, out)
 
 
-def _zip_dir(root: str) -> bytes:
-    buf = io.BytesIO()
+def _zip_dir(root: str, output: BinaryIO) -> None:
     total = 0
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as zf:
         for dirpath, _dirs, files in os.walk(root):
             for fname in files:
                 full = os.path.join(dirpath, fname)
@@ -164,7 +171,6 @@ def _zip_dir(root: str) -> bytes:
                 if total > MAX_OUTPUT_BYTES:
                     raise RuntimeError("output too large")
                 zf.write(full, os.path.relpath(full, root))
-    return buf.getvalue()
 
 
 def _run_as_kwargs(user: str) -> tuple[dict, str]:
@@ -283,6 +289,24 @@ def _process_group():
     return _WindowsJob() if IS_WINDOWS else _PosixGroup()
 
 
+class JobControl:
+    """與 HTTP 取消端點同步子程序的建立及終止。"""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.cancelled = False
+        self.process = None
+        self.group = None
+
+    def cancel(self) -> None:
+        with self.lock:
+            if self.cancelled:
+                return
+            self.cancelled = True
+            if self.process is not None:
+                self.group.kill(self.process)
+
+
 def desktop_state() -> str:
     """Windows：輸入桌面是否可用。鎖定畫面或 RDP 斷線後是 locked，UI 自動化會失敗。"""
     if not IS_WINDOWS:
@@ -300,41 +324,77 @@ def desktop_state() -> str:
         user32.CloseDesktop(ctypes.c_void_p(desk))
 
 
-def run_job(spec: dict, archive: bytes, run_as: str) -> tuple[dict, bytes]:
+def run_job(
+    spec: dict, archive: BinaryIO, run_as: str, output: BinaryIO, control: JobControl | None = None,
+) -> dict:
+    control = control or JobControl()
     argv, timeout = build_argv(spec)
     drop, home = _run_as_kwargs(run_as)
-    env = build_env(spec.get("env") or {}, home)
     group = _process_group()
     workdir = tempfile.mkdtemp(prefix="job-")
     try:
         os.chmod(workdir, 0o777)  # 降權後的使用者要能寫入
         _safe_extract(archive, workdir)
+        job_env = spec.get("env") or {}
+        if spec.get("archive_env") is True:
+            env_path = os.path.join(workdir, _ENV_FILE)
+            try:
+                with open(env_path, "rb") as env_file:
+                    raw_env = env_file.read(16385)
+                if len(raw_env) > 16384:
+                    raise ValueError("env file exceeds limit")
+                job_env = json.loads(raw_env)
+                if not isinstance(job_env, dict) or any(
+                    key not in _ARCHIVE_ENV_KEYS or not isinstance(value, str)
+                    for key, value in job_env.items()
+                ):
+                    raise ValueError("invalid job environment")
+            except (OSError, ValueError) as exc:
+                raise JobError("invalid archive environment") from exc
+            os.unlink(env_path)
+        env = build_env(job_env, home)
+        variable_file = os.path.join(workdir, CASE_VARIABLE_FILE)
+        if spec.get("case_variables") and not os.path.isfile(variable_file):
+            raise JobError("case variable file is missing")
         for dirpath, dirs, _files in os.walk(workdir):
             for d in dirs:
                 os.chmod(os.path.join(dirpath, d), 0o777)
         # 輸出寫到暫存檔而不是 pipe：被殺掉時殘留的孫行程（Chromium）不會讓讀取卡住
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             start = time.monotonic()
-            proc = subprocess.Popen(
-                argv, cwd=workdir, env=env, stdout=out, stderr=err, **group.popen_kwargs(drop),
-            )
-            group.attach(proc)
+            with control.lock:
+                if control.cancelled:
+                    raise JobError("job cancelled")
+                proc = subprocess.Popen(
+                    argv, cwd=workdir, env=env, stdout=out, stderr=err, **group.popen_kwargs(drop),
+                )
+                group.attach(proc)
+                control.process = proc
+                control.group = group
             timed_out = False
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
             # 正常結束也清一次：腳本可能留下背景行程（瀏覽器、受測程式）
-            group.kill(proc)
+            with control.lock:
+                if not control.cancelled:
+                    group.kill(proc)
+                control.process = None
+                control.group = None
             proc.wait()
             result = {
                 "returncode": proc.returncode,
                 "timed_out": timed_out,
+                "cancelled": control.cancelled,
                 "elapsed_ms": int((time.monotonic() - start) * 1000),
                 "stdout_tail": _tail(out),
                 "stderr_tail": _tail(err),
             }
-        return result, _zip_dir(workdir)
+        if spec.get("case_variables") and os.path.lexists(variable_file):
+            os.unlink(variable_file)
+        _zip_dir(workdir, output)
+        return result
     finally:
         group.close()
         shutil.rmtree(workdir, ignore_errors=True)
@@ -342,6 +402,26 @@ def run_job(spec: dict, archive: bytes, run_as: str) -> tuple[dict, bytes]:
 
 _active_jobs = 0
 _active_lock = threading.Lock()
+_job_controls: dict[str, JobControl] = {}
+_cancelled_jobs: dict[str, float] = {}
+
+
+def _valid_job_id(value) -> bool:
+    return isinstance(value, str) and len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _cancel_job(job_id: str) -> None:
+    with _active_lock:
+        now = time.monotonic()
+        for key, expires in tuple(_cancelled_jobs.items()):
+            if expires <= now:
+                _cancelled_jobs.pop(key)
+        _cancelled_jobs[job_id] = now + MAX_TIMEOUT_SEC + 120
+        if len(_cancelled_jobs) > 4096:
+            _cancelled_jobs.pop(next(iter(_cancelled_jobs)))
+        control = _job_controls.get(job_id)
+    if control is not None:
+        control.cancel()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -358,15 +438,19 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # noqa: N802 - stdlib 介面
         logger.info("%s " + fmt, self.address_string(), *args)
 
-    def _reply(self, status: int, body: bytes = b"", content_type: str = "application/json",
+    def _reply(self, status: int, body: bytes | BinaryIO = b"", content_type: str = "application/json",
                result: dict | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) if isinstance(body, bytes) else body.tell()))
         if result is not None:
             self.send_header("X-Runner-Result", json.dumps(result))
         self.end_headers()
-        self.wfile.write(body)
+        if isinstance(body, bytes):
+            self.wfile.write(body)
+        else:
+            body.seek(0)
+            shutil.copyfileobj(body, self.wfile, length=1024 * 1024)
 
     def _error(self, status: int, message: str) -> None:
         self._reply(status, json.dumps({"error": message}).encode())
@@ -380,6 +464,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body["authorized"]:
                     body["active_jobs"] = _active_jobs
                     body["platform"] = "windows" if IS_WINDOWS else "linux"
+                    body["case_variables"] = True
+                    body["archive_env"] = True
+                    body["cancel_job"] = True
                     if IS_WINDOWS:
                         body["desktop"] = desktop_state()
             self._reply(200, json.dumps(body).encode())
@@ -387,10 +474,16 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, "not found")
 
     def do_POST(self):  # noqa: N802
-        if self.path != "/run":
+        if self.path != "/run" and not self.path.startswith("/cancel/"):
             return self._error(404, "not found")
         if not self._authorized():
             return self._error(401, "unauthorized")
+        if self.path.startswith("/cancel/"):
+            job_id = self.path.removeprefix("/cancel/")
+            if not _valid_job_id(job_id):
+                return self._error(400, "invalid job id")
+            _cancel_job(job_id)
+            return self._reply(200, b'{"cancelled":true}')
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -403,23 +496,47 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._error(400, "X-Runner-Spec must be a JSON object")
-        archive = self.rfile.read(length)
+        job_id = spec.get("job_id")
+        if job_id is not None and not _valid_job_id(job_id):
+            return self._error(400, "invalid job id")
         global _active_jobs
-        with _active_lock:
-            if self.exclusive and _active_jobs:
-                return self._error(409, "busy")
-            _active_jobs += 1
-        try:
-            result, output = run_job(spec, archive, self.run_as)
-        except JobError as exc:
-            return self._error(400, str(exc))
-        except Exception as exc:  # 執行環境問題，回給後端記錄
-            logger.exception("job failed")
-            return self._error(500, f"runner error: {exc}")
-        finally:
+        with tempfile.TemporaryFile() as archive, tempfile.TemporaryFile() as output:
+            remaining = length
+            while remaining:
+                chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    return self._error(400, "incomplete archive")
+                archive.write(chunk)
+                remaining -= len(chunk)
+            archive.seek(0)
             with _active_lock:
-                _active_jobs -= 1
-        self._reply(200, output, content_type="application/zip", result=result)
+                cancelled = job_id is not None and _cancelled_jobs.get(job_id, 0) > time.monotonic()
+                busy = (self.exclusive and _active_jobs) or (job_id is not None and job_id in _job_controls)
+                control = None
+                if not cancelled and not busy:
+                    _active_jobs += 1
+                    if job_id is not None:
+                        control = _job_controls[job_id] = JobControl()
+            if cancelled:
+                return self._error(410, "job cancelled")
+            if busy:
+                return self._error(409, "busy")
+            try:
+                result = run_job(spec, archive, self.run_as, output, control)
+            except JobError as exc:
+                return self._error(400, str(exc))
+            except Exception as exc:
+                logger.exception("job failed")
+                return self._error(500, f"runner error: {exc}")
+            finally:
+                with _active_lock:
+                    if job_id is not None:
+                        _job_controls.pop(job_id, None)
+                    _active_jobs -= 1
+            try:
+                self._reply(200, output, content_type="application/zip", result=result)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
 
 def main() -> None:

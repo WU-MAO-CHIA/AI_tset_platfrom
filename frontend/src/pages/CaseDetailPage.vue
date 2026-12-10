@@ -222,8 +222,8 @@
                 🔗 {{ att.url }}
               </a>
               <a
-                v-else-if="att.file_path"
-                :href="`/api/v1/media/attachments/${caseId}/${attachmentFilename(att.file_path)}`"
+                v-else-if="att.download_url || att.file_path"
+                :href="att.download_url || `/api/v1/media/attachments/${caseId}/${attachmentFilename(att.file_path!)}`"
                 target="_blank"
                 rel="noopener"
                 :download="att.filename ?? undefined"
@@ -513,7 +513,6 @@ function cancelEdit() {
 async function onSaved(_id: string) {
   // save test_data changes (full replace)
   await caseApi.updateCase(caseId, {
-    created_by: authStore.username ?? '',
     test_data: editTestData.value.map((row, idx) => ({
       field_name: row.field_name,
       rf_variable: row.rf_variable || null,

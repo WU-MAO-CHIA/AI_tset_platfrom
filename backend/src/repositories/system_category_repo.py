@@ -1,6 +1,6 @@
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.system_category import SystemCategory
@@ -41,8 +41,13 @@ class SystemCategoryRepository:
         category = await self.get(category_id)
         if not category:
             return None
+        old_name = category.name
         category.name = name
         await self.session.flush()
+        if name != old_name:
+            await self.session.execute(
+                update(TestCase).where(TestCase.system_category == old_name).values(system_category=name)
+            )
         return category
 
     async def soft_delete(self, category_id: str) -> bool:

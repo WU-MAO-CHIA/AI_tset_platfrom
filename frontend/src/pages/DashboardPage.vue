@@ -17,7 +17,6 @@
       <div class="stats">
         <div class="stat stat-running">
           <ElStatistic title="執行中" :value="data?.counts.running ?? 0" data-testid="stat-running">
-            <template #suffix>/ {{ data?.max_concurrent ?? '-' }}</template>
           </ElStatistic>
         </div>
         <div class="stat stat-queued">

@@ -61,7 +61,6 @@ export interface ChecklistListResponse {
 
 export async function createChecklist(payload: {
   name: string
-  created_by: string
   case_ids: string[]
   description?: string
 }): Promise<Checklist> {
@@ -109,8 +108,8 @@ export interface ChecklistItemDetail extends ChecklistCaseItem {
   actual_values: Record<string, string>
 }
 
-export async function updateChecklist(id: string, name: string, created_by: string): Promise<Checklist> {
-  const res = await apiClient.put<Checklist>(`/checklists/${id}`, { name, created_by })
+export async function updateChecklist(id: string, name: string): Promise<Checklist> {
+  const res = await apiClient.put<Checklist>(`/checklists/${id}`, { name })
   return res.data
 }
 

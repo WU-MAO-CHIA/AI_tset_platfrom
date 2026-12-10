@@ -40,7 +40,6 @@ export interface CreateCaseRequest {
   precondition_steps?: string
   system_category?: string
   tags?: string[]
-  created_by: string
   runner_environment_id?: string | null
 }
 
@@ -51,7 +50,6 @@ export interface UpdateCaseRequest {
   precondition_steps?: string
   system_category?: string
   tags?: string[]
-  created_by: string
   runner_environment_id?: string | null
   test_data?: Array<{
     field_name: string
@@ -67,7 +65,8 @@ export interface AttachmentRecord {
   attachment_type: string
   filename: string | null
   url: string | null
-  file_path: string | null
+  file_path?: string | null
+  download_url?: string | null
   file_size_bytes: number | null
   mime_type: string | null
 }
@@ -173,8 +172,8 @@ export const caseApi = {
     return apiClient.put<TestCaseDetail>(`/cases/${id}`, data)
   },
 
-  deleteCase(id: string, deletedBy: string) {
-    return apiClient.delete(`/cases/${id}`, { data: { deleted_by: deletedBy } })
+  deleteCase(id: string) {
+    return apiClient.delete(`/cases/${id}`)
   },
 
   aiComplete(id: string, data: AICompleteRequest) {
