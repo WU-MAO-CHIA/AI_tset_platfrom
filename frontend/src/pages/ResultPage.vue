@@ -24,6 +24,8 @@
         <span>失敗：{{ execution.failed_count }}</span>
       </div>
 
+      <p v-if="streamMessage" role="status">{{ streamMessage }}</p>
+
       <div v-if="execution?.status === 'interrupted'" class="interrupted-notice" data-testid="interrupted-notice">
         執行因服務重啟而中斷，以下為中斷前已完成的案例結果。
       </div>
@@ -91,6 +93,7 @@ const router = useRouter()
 
 const loading = ref(true)
 const fetchError = ref<string | null>(null)
+const streamMessage = ref<string | null>(null)
 const execution = ref<ExecutionRecord | null>(null)
 const caseResults = ref<CaseResultItem[]>([])
 const selectedReportCase = ref<string>('')
@@ -121,7 +124,13 @@ async function fetchResults() {
     // 訂閱 SSE 等待完成後再重新抓一次以取得最終狀態與報告
     if (!isFinished(execution.value.status) && !evtSource) {
       evtSource = streamExecution(executionId.value, (data) => {
-        if (isTerminalEvent(data)) {
+        const event = data as { event?: string; message?: string }
+        if (event.event === 'stream_error') {
+          streamMessage.value = event.message ?? null
+        } else if (event.event === 'stream_reconnected') {
+          streamMessage.value = null
+        } else if (isTerminalEvent(data)) {
+          streamMessage.value = null
           evtSource = null
           fetchResults()
         }

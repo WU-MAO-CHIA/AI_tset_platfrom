@@ -37,6 +37,9 @@
     <div v-if="store.errorMessage" class="error-message">
       {{ store.errorMessage }}
     </div>
+    <div v-if="store.streamMessage" role="status">
+      {{ store.streamMessage }}
+    </div>
   </div>
 </template>
 
@@ -98,7 +101,7 @@ onMounted(() => {
   evtSource = streamExecution(props.executionId, (data) => {
     store.handleSSEEvent(data as Record<string, unknown>)
     const event = data as { event?: string }
-    // 連線失敗也會送出 execution_error，那種情況留在本頁顯示錯誤
+    // 後端執行錯誤留在此頁，供使用者查看失敗原因。
     if (isTerminalEvent(data) && event.event !== 'execution_error') {
       emit('completed')
     }

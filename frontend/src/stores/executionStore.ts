@@ -22,6 +22,7 @@ export const useExecutionStore = defineStore('execution', () => {
   const runningCases = ref<string[]>([])
   const caseResults = ref<CaseResultItem[]>([])
   const errorMessage = ref<string | null>(null)
+  const streamMessage = ref<string | null>(null)
   // 排隊中時前面還有幾筆（execution_queued 事件），未排隊時為 null
   const queueAhead = ref<number | null>(null)
 
@@ -36,12 +37,17 @@ export const useExecutionStore = defineStore('execution', () => {
     runningCases.value = []
     caseResults.value = []
     errorMessage.value = null
+    streamMessage.value = null
   }
 
   function handleSSEEvent(event: Record<string, unknown>) {
     const type = event.event as string
 
-    if (type === 'execution_started') {
+    if (type === 'stream_error') {
+      streamMessage.value = (event.message as string) || '即時連線已中斷'
+    } else if (type === 'stream_reconnected') {
+      streamMessage.value = null
+    } else if (type === 'execution_started') {
       totalCases.value = (event.total_cases as number) || 0
       // 串流開頭帶的是記錄當下狀態，排隊中的執行先顯示 pending
       executionStatus.value = event.status === 'pending' ? 'pending' : 'running'
@@ -109,6 +115,7 @@ export const useExecutionStore = defineStore('execution', () => {
     runningCases.value = []
     caseResults.value = []
     errorMessage.value = null
+    streamMessage.value = null
     queueAhead.value = null
   }
 
@@ -122,6 +129,7 @@ export const useExecutionStore = defineStore('execution', () => {
     runningCases,
     caseResults,
     errorMessage,
+    streamMessage,
     queueAhead,
     startExecution,
     handleSSEEvent,
