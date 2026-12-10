@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,7 +8,7 @@ from src.core.security import create_access_token, verify_password
 from src.repositories.user_repo import UserRepository
 
 
-def set_auth_cookie(response: Response, token: str) -> None:
+def set_auth_cookie(response: Response, token: str, *, expires_at: datetime | None = None) -> None:
     settings = get_settings()
     # HttpOnly cookie 僅供 SSE（EventSource 無法自訂 header）使用；
     # 一般 API 仍走 Authorization: Bearer。prod 強制 Secure。
@@ -16,7 +18,8 @@ def set_auth_cookie(response: Response, token: str) -> None:
         httponly=True,
         secure=settings.app_env == "prod",
         samesite="lax",
-        max_age=settings.jwt_expire_minutes * 60,
+        max_age=None if expires_at else settings.jwt_expire_minutes * 60,
+        expires=expires_at,
         path="/",
     )
 

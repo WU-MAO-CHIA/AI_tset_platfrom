@@ -37,7 +37,7 @@ async def sliding_session_middleware(request: Request, call_next):
     """通過驗證的 API 請求在 token 接近到期時續發。"""
     from src.core.config import get_settings
     from src.core.security import JWTError
-    from src.core.security import create_access_token, decode_token
+    from src.core.security import decode_token, renew_access_token
     from src.services.auth_service import set_auth_cookie
 
     response = await call_next(request)
@@ -58,11 +58,9 @@ async def sliding_session_middleware(request: Request, call_next):
     renewal_window = min(120, get_settings().jwt_expire_minutes * 30)
     if not 0 < remaining <= renewal_window:
         return response
-    new_token = create_access_token(
-        sub=payload["sub"], role=payload.get("role"), token_version=payload.get("tv", 0)
-    )
+    new_token, expires_at = renew_access_token(token, payload, renewal_window)
     response.headers["X-Access-Token"] = new_token
-    set_auth_cookie(response, new_token)
+    set_auth_cookie(response, new_token, expires_at=expires_at)
     return response
 
 

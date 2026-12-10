@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import uuid
+from hashlib import sha256
 
 import bcrypt
 import jwt
@@ -21,6 +22,21 @@ def create_access_token(sub: str, role: str, token_version: int = 0) -> str:
     expire = now + timedelta(minutes=settings.jwt_expire_minutes)
     payload = {"sub": sub, "role": role, "tv": token_version, "iat": now, "jti": uuid.uuid4().hex, "exp": expire}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=ALGORITHM)
+
+
+def renew_access_token(token: str, claims: dict, renewal_window: int) -> tuple[str, datetime]:
+    """請求使用同一張即將到期的權杖時，簽出相同的新權杖。"""
+    issued_at = int(claims["exp"]) - renewal_window
+    expires_at = datetime.fromtimestamp(issued_at, timezone.utc) + timedelta(minutes=settings.jwt_expire_minutes)
+    payload = {
+        "sub": claims["sub"],
+        "role": claims.get("role"),
+        "tv": claims.get("tv", 0),
+        "iat": issued_at,
+        "jti": sha256(token.encode("utf-8")).hexdigest(),
+        "exp": expires_at,
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=ALGORITHM), expires_at
 
 
 CAPTCHA_SCOPE = "captcha"

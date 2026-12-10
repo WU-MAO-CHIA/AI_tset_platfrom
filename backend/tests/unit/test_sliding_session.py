@@ -25,19 +25,30 @@ async def test_token_expiry_uses_minutes(monkeypatch):
     assert payload["exp"] - payload["iat"] == 600
 
 
-async def test_authenticated_request_returns_renewed_token_near_expiry(isolated_app):
+async def test_parallel_requests_renew_the_same_token_to_the_same_successor(isolated_app):
+    import asyncio
+
     now = datetime.now(timezone.utc)
     token = jwt.encode(
         {"sub": "admin", "role": "admin", "iat": now - timedelta(minutes=9), "exp": now + timedelta(seconds=30)},
         get_settings().jwt_secret_key, algorithm=ALGORITHM,
     )
+    headers = {"Authorization": f"Bearer {token}"}
     async with _client() as client:
-        r = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200
-    renewed = r.headers["X-Access-Token"]
+        first, second = await asyncio.gather(
+            client.get("/api/v1/auth/me", headers=headers),
+            client.get("/api/v1/auth/me", headers=headers),
+        )
+    assert first.status_code == second.status_code == 200
+    renewed = first.headers["X-Access-Token"]
+    assert renewed == second.headers["X-Access-Token"]
     assert renewed != token
-    assert decode_token(renewed)["sub"] == "admin"
-    assert f"access_token={renewed}" in r.headers["set-cookie"]
+    claims = decode_token(renewed)
+    assert claims["sub"] == "admin"
+    assert claims["exp"] > decode_token(token)["exp"]
+    assert claims["exp"] - claims["iat"] == get_settings().jwt_expire_minutes * 60
+    assert f"access_token={renewed}" in first.headers["set-cookie"]
+    assert first.headers["set-cookie"] == second.headers["set-cookie"]
 
 
 async def test_fresh_token_does_not_rotate(isolated_app, admin_headers):
