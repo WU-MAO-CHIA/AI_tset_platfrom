@@ -162,6 +162,7 @@
       </div>
     </section>
     <NotificationHistory v-if="activeTab === 'notifications'" class="tab-content" />
+    <TestAssetsPanel v-if="activeTab === 'test-assets'" class="tab-content" />
   </div>
 </template>
 
@@ -172,12 +173,14 @@ import type { UserRecord, SystemCategory, LlmModel } from '../services/adminApi'
 import { confirmAction } from '../composables/useConfirm'
 import { formatDate } from '../utils/format'
 import NotificationHistory from '../components/NotificationHistory.vue'
+import TestAssetsPanel from '../components/TestAssetsPanel.vue'
 
 const tabs = [
   { key: 'users', label: '帳號管理' },
   { key: 'categories', label: '系統別管理' },
   { key: 'llm', label: 'LLM API Keys' },
   { key: 'notifications', label: '執行通知' },
+  { key: 'test-assets', label: '測試資產' },
 ]
 const activeTab = ref('users')
 

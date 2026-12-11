@@ -482,6 +482,7 @@ class ExecuteRequest(BaseModel):
     # 這次把整批網頁 / 桌面案例改送到指定環境（spec 005）；未指定時用各案例的預設環境
     linux_environment_id: Optional[str] = None
     windows_environment_id: Optional[str] = None
+    environment_profile_id: Optional[str] = None
 
 
 @router.post("/{checklist_id}/execute", status_code=status.HTTP_202_ACCEPTED, response_model=ExecutionStartResponse, dependencies=[Depends(require_editor_or_above)])
@@ -505,12 +506,14 @@ async def execute_checklist(
         raise HTTPException(status_code=400, detail={"error": "validation_error", "message": str(exc)})
 
     exec_service = ExecutionService(db)
+    profile = {"environment_profile_id": body.environment_profile_id} if body.environment_profile_id else {}
     record = await exec_service.run_checklist_parallel(
         checklist_id=checklist_id,
         parallel_mode=body.parallel_mode,
         max_workers=body.max_workers,
         linux_environment_id=body.linux_environment_id,
         windows_environment_id=body.windows_environment_id,
+        **profile,
     )
     return {
         "execution_id": record.id,

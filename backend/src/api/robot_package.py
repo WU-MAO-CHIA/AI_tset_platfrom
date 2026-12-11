@@ -14,6 +14,7 @@ from src.repositories.checklist_repo import ChecklistRepository
 from src.services.execution_service import MAX_RF_CODE_BYTES, _normalize_rf_var_name
 from src.services.robot_package import PackageCase, RobotPackage
 from src.services.runner_environment_service import RunnerEnvironmentService
+from src.services.test_assets import resource_contents
 
 
 router = APIRouter(prefix="/checklists", tags=["robot-package"], dependencies=[Depends(require_editor_or_above)])
@@ -53,7 +54,8 @@ async def download_robot_package(checklist_id: str, db: AsyncSession = Depends(g
             code, tuple(sorted(name for name in names if name)),
         ))
     try:
-        content = await asyncio.to_thread(RobotPackage(scripts_dir).build, checklist.name, package_cases)
+        resources = await resource_contents(db)
+        content = await asyncio.to_thread(RobotPackage(scripts_dir, resources).build, checklist.name, package_cases)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Response(content, media_type="application/zip", headers={

@@ -65,6 +65,17 @@
       <p class="env-hint">桌面案例一次只跑一個。平行執行時，網頁與桌面案例可在各自的環境同時執行。</p>
     </div>
 
+    <details v-if="authStore.isEditor" class="section" @toggle="openProfileOptions">
+      <summary>受測環境變數集</summary>
+      <p v-if="profileError" role="alert">{{ profileError }}</p>
+      <label>這次執行使用
+        <select v-model="selectedProfileId" :disabled="profileLoading">
+          <option :value="null">部署預設</option>
+          <option v-for="profile in profiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option>
+        </select>
+      </label>
+    </details>
+
     <!-- 案例列表區 -->
     <div class="section" data-testid="case-list">
       <h2>所含案例</h2>
@@ -219,7 +230,7 @@ import {
   type ChecklistItemDetail,
 } from '../services/checklistApi'
 import { executeChecklist } from '../services/executionApi'
-import { downloadRobotPackage } from '../services/checklistApi'
+import { downloadRobotPackage, listProfileOptions } from '../services/checklistApi'
 import { useAuthStore } from '../stores/authStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
 import CiTokenPanel from '../components/CiTokenPanel.vue'
@@ -233,6 +244,26 @@ import { formatDateTime } from '../utils/format'
 
 const openWorkflow = ref(false)
 const exportingPackage = ref(false)
+const selectedProfileId = ref<string | null>(null)
+const profiles = ref<Array<{ id: string; name: string }>>([])
+const profileLoading = ref(false)
+const profileError = ref('')
+
+async function openProfileOptions(event: Event) {
+  if (!(event.target as HTMLDetailsElement).open || profileLoading.value) return
+  profileLoading.value = true
+  profileError.value = ''
+  try {
+    profiles.value = await listProfileOptions()
+    if (selectedProfileId.value && !profiles.value.some(item => item.id === selectedProfileId.value)) {
+      selectedProfileId.value = null
+    }
+  } catch {
+    profileError.value = '無法載入變數集'
+  } finally {
+    profileLoading.value = false
+  }
+}
 
 async function exportPackage() {
   if (!checklist.value || exportingPackage.value) return
@@ -385,6 +416,7 @@ async function handleExecute() {
       max_workers: 1,
       linux_environment_id: linuxEnvironmentId.value,
       windows_environment_id: windowsEnvironmentId.value,
+      ...(selectedProfileId.value ? { environment_profile_id: selectedProfileId.value } : {}),
     })
     router.push(`/executions/${execution_id}`)
   } catch {

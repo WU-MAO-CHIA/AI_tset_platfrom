@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     schedule_enabled: bool = True
     # 執行環境（spec 005）：背景每 60 秒檢查各 runner 是否連線
     runner_health_check_enabled: bool = True
+    test_global_profile: str = ""
     # 私有化首跑驗收：固定受測端點，管理介面只能執行預設的診斷腳本。
     deployment_smoke_url: str = ""
     notification_webhook_url: SecretStr = SecretStr("")

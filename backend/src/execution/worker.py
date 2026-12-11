@@ -134,6 +134,7 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
 
     params = record.params or {}
     routes = params.get("case_environments")
+    profile = {"environment_profile": params["environment_profile"]} if "environment_profile" in params else {}
     if record.execution_type == "trial_run":
         await ExecutionService._execute_trial_bg(
             record.id,
@@ -143,6 +144,7 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
             environment_id=params.get("environment_id"),
             case_environments=routes,
             release_environment=release_environment,
+            **profile,
         )
     else:
         workflow = {"workflow_outputs": params["workflow_outputs"]} if "workflow_outputs" in params else {}
@@ -156,6 +158,7 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
             case_environments=routes,
             release_environment=release_environment,
             **workflow,
+            **profile,
         )
 
 

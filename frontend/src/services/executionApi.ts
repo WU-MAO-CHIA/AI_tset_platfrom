@@ -41,6 +41,7 @@ export async function executeChecklist(
     max_workers: number
     linux_environment_id?: string | null
     windows_environment_id?: string | null
+    environment_profile_id?: string | null
   }
 ): Promise<{ execution_id: string; stream_url: string }> {
   const res = await apiClient.post(`/checklists/${checklistId}/execute`, options)

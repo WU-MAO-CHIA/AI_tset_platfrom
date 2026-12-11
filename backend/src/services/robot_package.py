@@ -46,8 +46,9 @@ class _Imports(ModelVisitor):
 
 
 class RobotPackage:
-    def __init__(self, scripts_dir: Path) -> None:
+    def __init__(self, scripts_dir: Path, shared_resources: dict[str, str] | None = None) -> None:
         self._roots = {"robot_scripts": scripts_dir, "libs": scripts_dir.parent / "libs"}
+        self._shared_resources = shared_resources or {}
         self._files: dict[str, bytes] = {}
         self._size = 0
         self._external: set[str] = set()
@@ -71,6 +72,9 @@ class RobotPackage:
         if len(archive_path.parts) < 2:
             return None
         root, *parts = archive_path.parts
+        if root == "resources" and len(parts) == 1 and ".resource" in suffixes:
+            content = self._shared_resources.get(archive_path.name)
+            return (archive_path.as_posix(), content.encode()) if content is not None else None
         if root not in self._roots or archive_path.suffix.lower() not in suffixes:
             return None
         if root == "libs" and archive_path.name == "CaptchaSolverLibrary.py":

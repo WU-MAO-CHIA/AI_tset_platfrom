@@ -13,6 +13,7 @@ from robot.utils import normalize
 from src.models.execution_media import ExecutionMedia
 from src.repositories.robot_script_repo import script_digest
 from src.services.report_service import ReportService
+from src.services.test_assets import profile_variables, resource_contents, snapshot_profile, write_resources
 from src.services.workflow_data import WORKFLOW_OUTPUT_FILE, merge_workflow_inputs, read_workflow_outputs
 
 
@@ -98,8 +99,9 @@ def _normalize_rf_var_name(raw: Optional[str]) -> Optional[str]:
 
 def _resolve_case_variables(
     test_data_items, actual_values: Optional[dict] = None, db_values: Optional[dict[str, str]] = None,
+    profile_values: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
-    """依序套用案例預設值、查詢資料列及清單覆寫值。"""
+    """依序套用案例預設值、環境變數、查詢資料列及清單覆寫值。"""
     variables: dict[str, tuple[str, str]] = {}
     name_to_var: dict[str, str] = {}
 
@@ -117,7 +119,7 @@ def _resolve_case_variables(
         if val is not None:
             variables[normalize(var_name, ignore="_")] = (var_name, str(val))
 
-    for var_name, value in (db_values or {}).items():
+    for var_name, value in {**(profile_values or {}), **(db_values or {})}.items():
         variables[normalize(var_name, ignore="_")] = (var_name, value)
 
     if isinstance(actual_values, dict):
@@ -255,6 +257,7 @@ class ExecutionService:
         *,
         ci_token_id: str | None = None,
         ci_request_key: str | None = None,
+        environment_profile_id: str | None = None,
     ) -> ExecutionRecord:
         """linux_environment_id / windows_environment_id：這次把整批同類型案例改送到指定環境
         （spec 005），呼叫端應先以 RunnerEnvironmentService.require_kind 驗證。"""
@@ -262,6 +265,7 @@ class ExecutionService:
         # 以 PARALLEL_MAX_WORKERS 為上限，避免請求直接決定 pabot --processes 數量
         max_workers = max(1, min(max_workers, get_settings().parallel_max_workers))
         checklist = await self._cl_repo.get_with_items(checklist_id)
+        profile = await snapshot_profile(self._session, environment_profile_id)
         workflow_outputs = getattr(checklist, "workflow_outputs", None)
         if isinstance(workflow_outputs, dict):
             parallel_mode, max_workers = False, 1
@@ -284,6 +288,8 @@ class ExecutionService:
         case_ids = [item.test_case_id for item in checklist.items]
         concurrency = max_workers if parallel_mode else 1
         params = {"case_ids": case_ids, "concurrency": concurrency}
+        if profile:
+            params["environment_profile"] = profile
         if isinstance(workflow_outputs, dict):
             params["workflow_outputs"] = {cid: workflow_outputs[cid] for cid in case_ids if cid in workflow_outputs}
             if checklist.workflow_reconciliation:
@@ -304,11 +310,13 @@ class ExecutionService:
         environment_id：這次改用的執行環境，未指定時用案例的預設環境（spec 005）。
         """
         record = await self._exec_repo.create_for_trial_run(source_case_id=source_case_id)
+        profile = await snapshot_profile(self._session)
         # 試跑是使用者在案例頁等待結果的互動操作，優先於清單執行
         await self._enqueue(
             record.id,
             params={"rf_code": rf_code, "case_name": case_name,
-                    **({"environment_id": environment_id} if environment_id else {})},
+                    **({"environment_id": environment_id} if environment_id else {}),
+                    **({"environment_profile": profile} if profile else {})},
             priority=PRIORITY_TRIAL_RUN,
             total_count=1,
         )
@@ -336,7 +344,8 @@ class ExecutionService:
     async def _execute_trial_bg(execution_id: str, source_case_id: str, rf_code: Optional[str] = None, case_name: Optional[str] = None,
                                 environment_id: Optional[str] = None, *,
                                 case_environments: Optional[dict[str, Optional[str]]] = None,
-                                release_environment: Optional[Callable[[str], None]] = None) -> None:
+                                release_environment: Optional[Callable[[str], None]] = None,
+                                environment_profile: Optional[dict] = None) -> None:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
@@ -390,18 +399,19 @@ class ExecutionService:
         await sink.emit({"event": "case_started", "execution_id": execution_id, "case_id": source_case_id, "case_number": case_number})
 
         _report_dest = os.path.join(settings.execution_reports_dir, execution_id)
+        profile_values = profile_variables(environment_profile)
         if target_error:
             result = {"status": "error", "elapsed_ms": 0, "failure_message": target_error}
         elif robot_code and case.db_test_data:
             result = await ExecutionService._run_db_test_rows(
                 source=case.db_test_data, test_data_items=case.test_data, actual_values=None,
                 case_id=source_case_id, robot_code=robot_code, timeout_sec=60,
-                report_dest=_report_dest, target=target,
+                report_dest=_report_dest, target=target, profile_values=profile_values,
             )
         else:
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=source_case_id, robot_code=robot_code, timeout_sec=60, report_dest=_report_dest,
-                target=target, variables=_resolve_case_variables(case.test_data),
+                target=target, variables=_resolve_case_variables(case.test_data, profile_values=profile_values),
             )
 
         if release_environment and case_environments and (env_id := case_environments.get(source_case_id)):
@@ -554,7 +564,8 @@ class ExecutionService:
                                     case_environments: Optional[dict[str, Optional[str]]] = None,
                                     release_environment: Optional[Callable[[str], None]] = None,
                                     workflow_outputs: Optional[dict[str, list[str]]] = None,
-                                    workflow_reconciliation: Optional[dict] = None) -> None:
+                                    workflow_reconciliation: Optional[dict] = None,
+                                    environment_profile: Optional[dict] = None) -> None:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
@@ -567,6 +578,7 @@ class ExecutionService:
         sink = EventSink(execution_id)
         environment_overrides = environment_overrides or {}
         reconciliation = None
+        profile_values = profile_variables(environment_profile)
 
         # 依實際使用的執行環境分組（spec 005）：案例的預設環境，或這次依類型改選的環境
         groups: dict[str, list[str]] = {}
@@ -576,7 +588,7 @@ class ExecutionService:
         case_scripts: dict[str, Optional[str]] = {}
         case_versions: dict[str, int] = {}
         case_variables: dict[str, dict[str, str]] = {}
-        case_data_inputs: dict[str, tuple[dict, list, Optional[dict]]] = {}
+        case_data_inputs: dict[str, tuple[dict, list, Optional[dict], dict[str, str]]] = {}
 
         async with AsyncSessionLocal() as session:
             env_service = RunnerEnvironmentService(session)
@@ -625,9 +637,12 @@ class ExecutionService:
                     case_versions[cid] = case.version or 1
                     case_scripts[cid] = db_scripts.get(cid) or _read_disk_robot_script(settings, case.case_number)
                     if case_scripts[cid]:
-                        case_variables[cid] = _resolve_case_variables(case.test_data, actual_values_by_case.get(cid))
+                        case_variables[cid] = _resolve_case_variables(
+                            case.test_data, actual_values_by_case.get(cid), profile_values=profile_values,
+                        )
                         if case.db_test_data:
-                            case_data_inputs[cid] = (case.db_test_data, list(case.test_data), actual_values_by_case.get(cid))
+                            case_data_inputs[cid] = (case.db_test_data, list(case.test_data),
+                                                     actual_values_by_case.get(cid), profile_values)
 
             destinations = case_environments
             if destinations is None:
@@ -796,7 +811,7 @@ class ExecutionService:
         case_versions: dict[str, int],
         case_variables: dict[str, dict[str, str]],
         max_workers: int,
-        case_data_inputs: Optional[dict[str, tuple[dict, list, Optional[dict]]]] = None,
+        case_data_inputs: Optional[dict[str, tuple[dict, list, Optional[dict], dict[str, str]]]] = None,
     ) -> tuple[int, int, int]:
         passed = 0
         failed = 0
@@ -836,7 +851,7 @@ class ExecutionService:
         execution_id: str, case_ids: list[str], workflow_outputs: dict[str, list[str]],
         case_number_map: dict[str, str], sink: EventSink, *, targets: dict, unavailable: dict[str, str],
         case_versions: dict[str, int], case_scripts: dict[str, Optional[str]], case_variables: dict[str, dict[str, str]],
-        case_data_inputs: dict[str, tuple[dict, list, Optional[dict]]], reports_dir: str,
+        case_data_inputs: dict[str, tuple[dict, list, Optional[dict], dict[str, str]]], reports_dir: str,
     ) -> tuple[int, int, int, dict[str, str]]:
         passed = 0
         workflow_inputs: dict[str, str] = {}
@@ -870,15 +885,15 @@ class ExecutionService:
     @staticmethod
     async def _run_checklist_case(
         case_id: str, robot_code: Optional[str], target, *, report_dest: str,
-        variables: Optional[dict[str, str]], data_input: Optional[tuple[dict, list, Optional[dict]]],
+        variables: Optional[dict[str, str]], data_input: Optional[tuple[dict, list, Optional[dict], dict[str, str]]],
         workflow_inputs: Optional[dict[str, str]] = None, output_names: Optional[list[str]] = None,
     ) -> dict:
         if data_input:
-            source, test_data_items, actual_values = data_input
+            source, test_data_items, actual_values, profile_values = data_input
             return await ExecutionService._run_db_test_rows(
                 source=source, test_data_items=test_data_items, actual_values=actual_values,
                 case_id=case_id, robot_code=robot_code, timeout_sec=300, report_dest=report_dest,
-                target=target, workflow_inputs=workflow_inputs, output_names=output_names,
+                target=target, workflow_inputs=workflow_inputs, output_names=output_names, profile_values=profile_values,
             )
         if workflow_inputs:
             variables = merge_workflow_inputs(variables, workflow_inputs)
@@ -917,6 +932,7 @@ class ExecutionService:
         *, source: dict, test_data_items: list, actual_values: Optional[dict], case_id: str,
         robot_code: Optional[str], timeout_sec: float, report_dest: str, target,
         workflow_inputs: Optional[dict[str, str]] = None, output_names: Optional[list[str]] = None,
+        profile_values: Optional[dict[str, str]] = None,
     ) -> dict:
         from src.core.config import get_settings
         from src.services.db_test_data_service import DBTestDataSource, fetch_variables, resolve_connection
@@ -941,7 +957,7 @@ class ExecutionService:
         workflow_outputs = {}
         for number, values in enumerate(rows, 1):
             row_dest = Path(report_dest) / f"row-{number}"
-            variables = _resolve_case_variables(test_data_items, actual_values, values)
+            variables = _resolve_case_variables(test_data_items, actual_values, values, profile_values)
             if workflow_inputs:
                 variables = merge_workflow_inputs(variables, workflow_inputs)
             result = await ExecutionService._run_single_case_with_timeout(
@@ -1080,6 +1096,7 @@ class ExecutionService:
                 await asyncio.to_thread(_shutil.copytree, libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
             for d in (tmp_dir, output_dir, scripts_dir):
                 _make_shared_dir(d)
+            await ExecutionService._stage_shared_resources(tmp_dir, [code for _, _, code in resolved_scripts])
             output_xml = os.path.join(output_dir, "output.xml")
 
             try:
@@ -1141,6 +1158,15 @@ class ExecutionService:
                 await asyncio.to_thread(_shutil.rmtree, tmp_dir, ignore_errors=True)
 
     @staticmethod
+    async def _stage_shared_resources(workdir: str, scripts: list[str]) -> None:
+        if not any("resources" in script.lower() for script in scripts):
+            return
+        async with AsyncSessionLocal() as session:
+            resources = await resource_contents(session)
+        if resources:
+            await asyncio.to_thread(write_resources, workdir, resources)
+
+    @staticmethod
     async def _run_single_case_with_timeout(
         case_id: str,
         robot_code: Optional[str],
@@ -1177,6 +1203,7 @@ class ExecutionService:
                 if not destination.is_file():
                     destination.parent.mkdir(exist_ok=True)
                     await asyncio.to_thread(shutil.copyfile, workflow_library, destination)
+            await ExecutionService._stage_shared_resources(tmp_dir, [robot_code])
 
             try:
                 variable_file = Path(tmp_dir) / _CASE_VARIABLE_FILE

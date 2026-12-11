@@ -87,6 +87,11 @@ export async function downloadRobotPackage(checklistId: string): Promise<Blob> {
   return data
 }
 
+export async function listProfileOptions(): Promise<Array<{ id: string; name: string }>> {
+  const { data } = await apiClient.get<{ items: Array<{ id: string; name: string }> }>('/environment-profiles')
+  return data.items
+}
+
 export async function updateChecklistItems(id: string, caseIds: string[]): Promise<ChecklistDetail> {
   const res = await apiClient.put<ChecklistDetail>(`/checklists/${id}/items`, { case_ids: caseIds })
   return res.data
