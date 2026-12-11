@@ -88,6 +88,7 @@ async def test_notification_retries_a_failed_webhook_with_same_event_id(isolated
     monkeypatch.setattr(settings, "notification_webhook_url", SecretStr("https://webhook.example.test/events"))
     monkeypatch.setattr(settings, "notification_webhook_secret", SecretStr("test-key"))
     monkeypatch.setattr(settings, "notification_public_base_url", "https://platform.example.test")
+    monkeypatch.setattr(settings, "notification_execution_template", "CI $status $passed/$total")
 
     async with isolated_app() as session:
         checklist = Checklist(name="Nightly", created_by="admin")
@@ -111,6 +112,7 @@ async def test_notification_retries_a_failed_webhook_with_same_event_id(isolated
             delivery = await session.scalar(select(NotificationDelivery))
             assert (delivery.status, delivery.attempts) == ("pending", 1)
             assert delivery.payload["report_url"] == f"https://platform.example.test/results/{record.id}"
+            assert delivery.payload["message"] == "CI failed 0/1"
             delivery.next_attempt_at = delivery.created_at
             await session.commit()
         await deliver_notifications(client)

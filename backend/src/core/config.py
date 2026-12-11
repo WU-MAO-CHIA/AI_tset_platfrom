@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,8 +36,20 @@ class Settings(BaseSettings):
     deployment_smoke_url: str = ""
     notification_webhook_url: SecretStr = SecretStr("")
     notification_webhook_secret: SecretStr = SecretStr("")
+    notification_channel: Literal["webhook", "slack", "teams", "line", "email"] = "webhook"
     notification_execution_statuses: str = "failed,error,interrupted"
     notification_public_base_url: str = ""
+    notification_execution_template: str = Field(default="", max_length=1500)
+    notification_runner_template: str = Field(default="", max_length=1500)
+    notification_line_token: SecretStr = SecretStr("")
+    notification_line_to: str = ""
+    notification_smtp_host: str = ""
+    notification_smtp_port: int = Field(default=0, ge=0, le=65535)
+    notification_smtp_security: Literal["starttls", "ssl"] = "starttls"
+    notification_smtp_username: str = ""
+    notification_smtp_password: SecretStr = SecretStr("")
+    notification_email_from: str = ""
+    notification_email_to: str = ""
 
     anthropic_api_key: str = ""
     openai_api_key: str = ""
@@ -114,6 +127,21 @@ class Settings(BaseSettings):
             "completed", "failed", "error", "interrupted", "cancelled",
         }:
             raise ValueError("Notification statuses must be terminal execution statuses")
+        return value
+
+    @field_validator("notification_email_from", "notification_email_to")
+    @classmethod
+    def _validate_smtp_address(cls, value: str) -> str:
+        from email.headerregistry import Address
+
+        value = value.strip()
+        if value:
+            try:
+                parsed = Address(addr_spec=value)
+                if not parsed.domain:
+                    raise ValueError
+            except (ValueError, IndexError) as exc:
+                raise ValueError("SMTP address must be an email address") from exc
         return value
 
     @field_validator("app_env")

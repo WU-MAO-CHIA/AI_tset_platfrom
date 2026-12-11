@@ -201,8 +201,9 @@ async def startup_event() -> None:
     if settings.runner_health_check_enabled:
         from src.services.runner_environment_service import get_health_monitor
         get_health_monitor().start()
-    from src.services.notification_service import notification_loop, webhook_enabled
-    if webhook_enabled():
+    from src.services.notification_service import notification_loop
+    from src.services.notification_transports import notifications_enabled
+    if notifications_enabled():
         app.state.notification_task = asyncio.create_task(notification_loop())
     asyncio.create_task(_cleanup_execution_artifacts())
 

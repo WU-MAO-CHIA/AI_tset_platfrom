@@ -45,9 +45,10 @@ async def mark_interrupted_executions(session: AsyncSession) -> int:
                 "__done__": True,
             },
         ))
-    from src.services.notification_service import enqueue_execution_notice, webhook_enabled
+    from src.services.notification_service import enqueue_execution_notice
+    from src.services.notification_transports import notifications_enabled
 
-    if webhook_enabled():
+    if notifications_enabled():
         records = await session.scalars(select(ExecutionRecord).where(ExecutionRecord.id.in_(ids)))
         for record in records:
             await enqueue_execution_notice(session, record)

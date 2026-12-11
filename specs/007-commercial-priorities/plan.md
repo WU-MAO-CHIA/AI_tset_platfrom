@@ -12,6 +12,12 @@
 - 設定 `NOTIFICATION_WEBHOOK_URL` 並重啟後端。通知預設涵蓋清單失敗、錯誤、中斷與 Runner 新發生的離線、桌面鎖定。`NOTIFICATION_PUBLIC_BASE_URL` 用於產生前端結果連結。設定 `NOTIFICATION_WEBHOOK_SECRET` 時，接收端可驗證 `X-Autotest-Signature` 中以原始請求內容計算的 HMAC-SHA256。用 `Idempotency-Key` 去除重複投遞。「管理後台 → 執行通知」可查閱紀錄和重試失敗通知。
 - 管理員可在「執行環境 → 部署健檢」執行首跑。若設定 `DEPLOYMENT_SMOKE_URL`，首跑會從 Runner 檢查受測端點 TCP 連線。
 
+## 通知管道與模板
+
+每個部署以 `NOTIFICATION_CHANNEL` 選擇一個管道。`webhook` 保留原始 JSON 與選用 HMAC，`slack` 使用 Incoming Webhook，`teams` 使用可接受 URL 驗證的 Teams Workflows，三者的網址設定在 `NOTIFICATION_WEBHOOK_URL`。`line` 使用 Messaging API 與接收者 ID。`email` 使用 STARTTLS 或 SSL SMTP，收件者可設定為團隊的郵件群組地址。完整設定見 `backend/.env.example`。[Slack Incoming Webhooks](https://api.slack.com/messaging/webhooks) · [Teams Workflows](https://learn.microsoft.com/en-us/connectors/teams) · [LINE Messaging API 重試](https://developers.line.biz/en/docs/messaging-api/retrying-api-request/)
+
+可用 `NOTIFICATION_EXECUTION_TEMPLATE` 和 `NOTIFICATION_RUNNER_TEMPLATE` 自訂訊息。例如 `清單 $status，通過 $passed/$total，報告 $report_url` 或 `Runner $runner_name：$status`。管理後台會顯示事件管道、投遞狀態及重試結果。
+
 ## CI/CD 首版
 
 管理員在清單詳細頁建立限該清單使用的憑證。明文只在建立時顯示，請存入 CI 的 `AUTOTEST_CI_TOKEN` 機密變數。把平台 URL 設成 `AUTOTEST_URL`，然後在 pipeline 執行下列命令。實際的清單 ID 與 CI 工作識別碼由 pipeline 代入。

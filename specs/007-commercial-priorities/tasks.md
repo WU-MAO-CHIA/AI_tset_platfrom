@@ -7,7 +7,7 @@
 - [X] 接上管理員部署健檢及固定首跑案例。
 - [X] 通過回歸、遷移與交付驗證。
 - [ ] 依試點環境增設 PostgreSQL、MySQL 或 MSSQL 連線。
-- [ ] 支援通知模板及 Slack、Teams、LINE 或 Email 投遞。
+- [X] 支援通知模板及 Slack、Teams、LINE 或 Email 投遞。
 
 ## P1
 

@@ -1,9 +1,8 @@
 import asyncio
-import hashlib
-import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from string import Template
 from uuid import uuid4
 
 import httpx
@@ -16,6 +15,7 @@ from src.models.execution_record import ExecutionRecord
 from src.models.notification_delivery import NotificationDelivery
 from src.models.runner_environment import BUILTIN_ENVIRONMENT_ID, RunnerEnvironment
 from src.repositories.app_setting_repo import AppSettingRepository
+from src.services.notification_transports import notifications_enabled, send_notification
 
 
 logger = logging.getLogger(__name__)
@@ -24,22 +24,24 @@ _RUNNER_PROBLEMS = {"offline", "desktop_locked"}
 _RETRY_INTERVALS = (30, 120, 600, 1800)
 
 
-def webhook_enabled() -> bool:
-    return bool(get_settings().notification_webhook_url.get_secret_value())
-
-
 async def _enqueue(session: AsyncSession, event_id: str, event_type: str, payload: dict) -> None:
     if await session.get(NotificationDelivery, event_id) is not None:
         return
     now = datetime.now(timezone.utc)
+    settings = get_settings()
+    template = settings.notification_execution_template if event_type == "checklist.finished" else settings.notification_runner_template
+    if template:
+        values = {key: "" if value is None else str(value) for key, value in payload.items()}
+        payload["message"] = Template(template).safe_substitute(values)
     session.add(NotificationDelivery(
         id=event_id, event_type=event_type, created_at=now, next_attempt_at=now,
-        payload={"event_id": event_id, "event": event_type, "occurred_at": now.isoformat(), **payload},
+        payload={"event_id": event_id, "event": event_type, "occurred_at": now.isoformat(),
+                 "channel": settings.notification_channel, **payload},
     ))
 
 
 async def enqueue_execution_notice(session: AsyncSession, record: ExecutionRecord) -> None:
-    if record.execution_type != "checklist" or not webhook_enabled():
+    if record.execution_type != "checklist" or not notifications_enabled():
         return
     settings = get_settings()
     statuses = {part.strip() for part in settings.notification_execution_statuses.split(",")}
@@ -86,26 +88,8 @@ async def _collect_runner_notices(session: AsyncSession) -> None:
         await settings_repo.set(_RUNNER_STATE_KEY, json.dumps(incidents))
 
 
-async def _send(client: httpx.AsyncClient, delivery: NotificationDelivery) -> str | None:
-    settings = get_settings()
-    body = json.dumps(delivery.payload, ensure_ascii=False, separators=(",", ":")).encode()
-    headers = {"Content-Type": "application/json", "Idempotency-Key": delivery.id}
-    secret = settings.notification_webhook_secret.get_secret_value()
-    if secret:
-        digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-        headers["X-Autotest-Signature"] = f"sha256={digest}"
-    try:
-        async with client.stream("POST", settings.notification_webhook_url.get_secret_value(),
-                                 content=body, headers=headers) as response:
-            if response.is_success:
-                return None
-            return f"HTTP {response.status_code}"
-    except httpx.HTTPError:
-        return "Webhook 無法連線或逾時"
-
-
 async def deliver_notifications(client: httpx.AsyncClient) -> None:
-    if not webhook_enabled():
+    if not notifications_enabled():
         return
     async with database.AsyncSessionLocal() as session:
         await _collect_runner_notices(session)
@@ -120,7 +104,7 @@ async def deliver_notifications(client: httpx.AsyncClient) -> None:
             delivery = await session.get(NotificationDelivery, delivery_id)
         if delivery is None or delivery.status != "pending":
             continue
-        error = await _send(client, delivery)
+        error = await send_notification(client, delivery)
         async with database.AsyncSessionLocal() as session:
             delivery = await session.get(NotificationDelivery, delivery_id)
             if delivery is None:
