@@ -214,6 +214,8 @@
           </table>
         </div>
 
+        <DbTestDataForm v-if="authStore.isEditor" :case-id="caseId" class="section" />
+
         <div class="section">
           <h2>媒體附件</h2>
           <ul v-if="attachments.length" class="attachment-list">
@@ -307,6 +309,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { caseApi, type TestCaseDetail, type AttachmentRecord, type TestDataItem } from '../services/caseApi'
 import FileImporter from '../components/FileImporter/index.vue'
 import TestCaseForm from '../components/TestCaseForm/index.vue'
+import DbTestDataForm from '../components/DbTestDataForm.vue'
 import AIChatPanel from '../components/AIChatPanel/index.vue'
 import RFCodePreview from '../components/RFCodePreview/index.vue'
 import RFCodeEditor from '../components/RFCodeEditor/index.vue'

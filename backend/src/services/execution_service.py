@@ -94,8 +94,10 @@ def _normalize_rf_var_name(raw: Optional[str]) -> Optional[str]:
     return name
 
 
-def _resolve_case_variables(test_data_items, actual_values: Optional[dict] = None) -> dict[str, str]:
-    """合併案例預設測資（TestData）與清單覆寫值（actual_values），回傳 {VAR_NAME: value}。"""
+def _resolve_case_variables(
+    test_data_items, actual_values: Optional[dict] = None, db_values: Optional[dict[str, str]] = None,
+) -> dict[str, str]:
+    """依序套用案例預設值、查詢資料列及清單覆寫值。"""
     variables: dict[str, tuple[str, str]] = {}
     name_to_var: dict[str, str] = {}
 
@@ -112,6 +114,9 @@ def _resolve_case_variables(test_data_items, actual_values: Optional[dict] = Non
         val = getattr(td, "field_value", None)
         if val is not None:
             variables[normalize(var_name, ignore="_")] = (var_name, str(val))
+
+    for var_name, value in (db_values or {}).items():
+        variables[normalize(var_name, ignore="_")] = (var_name, value)
 
     if isinstance(actual_values, dict):
         for raw_key, raw_val in actual_values.items():
@@ -371,6 +376,12 @@ class ExecutionService:
         _report_dest = os.path.join(settings.execution_reports_dir, execution_id)
         if target_error:
             result = {"status": "error", "elapsed_ms": 0, "failure_message": target_error}
+        elif robot_code and case.db_test_data:
+            result = await ExecutionService._run_db_test_rows(
+                source=case.db_test_data, test_data_items=case.test_data, actual_values=None,
+                case_id=source_case_id, robot_code=robot_code, timeout_sec=60,
+                report_dest=_report_dest, target=target,
+            )
         else:
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=source_case_id, robot_code=robot_code, timeout_sec=60, report_dest=_report_dest,
@@ -412,6 +423,7 @@ class ExecutionService:
                 elapsed_ms=result.get("elapsed_ms", 0),
                 failure_message=result.get("failure_message"),
                 position=0,
+                data_iterations=result.get("data_iterations"),
                 **_environment_fields(target),
             )
             cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
@@ -544,6 +556,7 @@ class ExecutionService:
         case_scripts: dict[str, Optional[str]] = {}
         case_versions: dict[str, int] = {}
         case_variables: dict[str, dict[str, str]] = {}
+        case_data_inputs: dict[str, tuple[dict, list, Optional[dict]]] = {}
 
         async with AsyncSessionLocal() as session:
             env_service = RunnerEnvironmentService(session)
@@ -593,6 +606,8 @@ class ExecutionService:
                     case_scripts[cid] = db_scripts.get(cid) or _read_disk_robot_script(settings, case.case_number)
                     if case_scripts[cid]:
                         case_variables[cid] = _resolve_case_variables(case.test_data, actual_values_by_case.get(cid))
+                        if case.db_test_data:
+                            case_data_inputs[cid] = (case.db_test_data, list(case.test_data), actual_values_by_case.get(cid))
 
             destinations = case_environments
             if destinations is None:
@@ -626,7 +641,7 @@ class ExecutionService:
             workers = max_workers if getattr(target, "kind", "linux") == "linux" else 1
             # Pabot 的命令列變數會套用到整批 suite。有測資時，每個案例需用自己的 Robot 程序。
             if (workers > 1 and len(group) > 1 and len(groups) == 1
-                    and not any(case_variables.get(cid) for cid in group)):
+                    and not any(case_variables.get(cid) or cid in case_data_inputs for cid in group)):
                 return await ExecutionService._run_pabot(
                     execution_id, group, case_number_map, workers, settings, sink,
                     target=target, positions=positions, case_scripts=case_scripts, case_versions=case_versions,
@@ -635,6 +650,7 @@ class ExecutionService:
                 execution_id, group, case_number_map, settings, sink, target=target,
                 positions=positions, case_scripts=case_scripts, case_versions=case_versions,
                 case_variables=case_variables, max_workers=workers,
+                case_data_inputs=case_data_inputs,
             )
 
         async def run_reserved_group(env_id: str, group: list[str]) -> tuple[int, int, int]:
@@ -737,6 +753,7 @@ class ExecutionService:
         case_versions: dict[str, int],
         case_variables: dict[str, dict[str, str]],
         max_workers: int,
+        case_data_inputs: Optional[dict[str, tuple[dict, list, Optional[dict]]]] = None,
     ) -> tuple[int, int, int]:
         passed = 0
         failed = 0
@@ -746,6 +763,13 @@ class ExecutionService:
             report_dest = os.path.join(
                 settings.execution_reports_dir, execution_id, case_number or f"case_{position}"
             )
+            if data_input := (case_data_inputs or {}).get(case_id):
+                source, test_data_items, actual_values = data_input
+                return await ExecutionService._run_db_test_rows(
+                    source=source, test_data_items=test_data_items, actual_values=actual_values,
+                    case_id=case_id, robot_code=case_scripts[case_id], timeout_sec=300,
+                    report_dest=report_dest, target=target,
+                )
             return await ExecutionService._run_single_case_with_timeout(
                 case_id=case_id,
                 robot_code=case_scripts.get(case_id),
@@ -771,6 +795,7 @@ class ExecutionService:
                     elapsed_ms=result.get("elapsed_ms", 0),
                     failure_message=result.get("failure_message"),
                     position=position,
+                    data_iterations=result.get("data_iterations"),
                     **_environment_fields(target),
                 )
                 cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
@@ -810,6 +835,54 @@ class ExecutionService:
                     failed += 1
 
         return passed, failed, len(case_ids)
+
+    @staticmethod
+    async def _run_db_test_rows(
+        *, source: dict, test_data_items: list, actual_values: Optional[dict], case_id: str,
+        robot_code: Optional[str], timeout_sec: float, report_dest: str, target,
+    ) -> dict:
+        from src.core.config import get_settings
+        from src.services.db_test_data_service import DBTestDataSource, fetch_variables, resolve_connection
+
+        try:
+            data_source = DBTestDataSource.model_validate(source)
+        except ValueError:
+            return {"status": "error", "elapsed_ms": 0, "failure_message": "動態測資來源設定無效"}
+        try:
+            async with AsyncSessionLocal() as session:
+                connection_string = await resolve_connection(session, data_source)
+            rows = await fetch_variables(data_source, connection_string)
+        except ValueError as exc:
+            return {"status": "error", "elapsed_ms": 0, "failure_message": str(exc)}
+
+        reports_root = Path(get_settings().execution_reports_dir).resolve()
+        iterations = []
+        media = []
+        for number, values in enumerate(rows, 1):
+            row_dest = Path(report_dest) / f"row-{number}"
+            result = await ExecutionService._run_single_case_with_timeout(
+                case_id=case_id, robot_code=robot_code, timeout_sec=timeout_sec,
+                report_dest=str(row_dest), target=target,
+                variables=_resolve_case_variables(test_data_items, actual_values, values),
+            )
+            report = row_dest / "report.html"
+            report_path = None
+            if report.is_file():
+                report_path = Path(*report.resolve().relative_to(reports_root).parts[1:]).as_posix()
+            iterations.append({
+                "row_number": number, "status": result.get("status", "error"),
+                "elapsed_ms": result.get("elapsed_ms", 0), "report_path": report_path,
+            })
+            media.extend(result.get("media", []))
+
+        failed = sum(row["status"] != "passed" for row in iterations)
+        return {
+            "status": "failed" if failed else "passed",
+            "elapsed_ms": sum(row["elapsed_ms"] for row in iterations),
+            "failure_message": f"{failed} / {len(rows)} 筆動態測資未通過" if failed else None,
+            "data_iterations": iterations,
+            "media": media,
+        }
 
     @staticmethod
     async def _save_pabot_results(

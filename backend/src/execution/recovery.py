@@ -45,6 +45,12 @@ async def mark_interrupted_executions(session: AsyncSession) -> int:
                 "__done__": True,
             },
         ))
+    from src.services.notification_service import enqueue_execution_notice, webhook_enabled
+
+    if webhook_enabled():
+        records = await session.scalars(select(ExecutionRecord).where(ExecutionRecord.id.in_(ids)))
+        for record in records:
+            await enqueue_execution_notice(session, record)
     await session.commit()
     logger.warning("Marked %d running execution(s) as interrupted after restart", len(ids))
     return len(ids)

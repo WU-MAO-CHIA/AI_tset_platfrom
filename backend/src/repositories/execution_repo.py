@@ -28,9 +28,14 @@ class ExecutionRepository(BaseRepository[ExecutionRecord]):
         record = await self.get(id)
         if record is None:
             return None
+        previous_status = record.status
         for key, value in kwargs.items():
             setattr(record, key, value)
         await self.session.flush()
+        if record.status != previous_status:
+            from src.services.notification_service import enqueue_execution_notice
+
+            await enqueue_execution_notice(self.session, record)
         return record
 
     async def delete(self, id: str) -> bool:

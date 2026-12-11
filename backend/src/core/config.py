@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "dev-secret-key-change-in-production"
@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     schedule_enabled: bool = True
     # 執行環境（spec 005）：背景每 60 秒檢查各 runner 是否連線
     runner_health_check_enabled: bool = True
+    # 私有化首跑驗收：固定受測端點，管理介面只能執行預設的診斷腳本。
+    deployment_smoke_url: str = ""
+    notification_webhook_url: SecretStr = SecretStr("")
+    notification_webhook_secret: SecretStr = SecretStr("")
+    notification_execution_statuses: str = "failed,error,interrupted"
+    notification_public_base_url: str = ""
 
     anthropic_api_key: str = ""
     openai_api_key: str = ""
@@ -74,6 +80,40 @@ class Settings(BaseSettings):
         if v not in ("local", "remote"):
             raise ValueError("EXECUTION_RUNNER must be local or remote")
         return v
+
+    @field_validator("deployment_smoke_url")
+    @classmethod
+    def _validate_smoke_url(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+
+        value = value.strip()
+        if value:
+            url = urlsplit(value)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                raise ValueError("DEPLOYMENT_SMOKE_URL must be an HTTP(S) URL without credentials")
+            _ = url.port
+        return value
+
+    @field_validator("notification_webhook_url", "notification_public_base_url")
+    @classmethod
+    def _validate_notification_url(cls, value: str | SecretStr) -> str | SecretStr:
+        from urllib.parse import urlsplit
+
+        target = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if target:
+            url = urlsplit(target)
+            if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+                raise ValueError("Notification URL must be an HTTP(S) URL without user information")
+        return value
+
+    @field_validator("notification_execution_statuses")
+    @classmethod
+    def _validate_notification_statuses(cls, value: str) -> str:
+        if {part.strip() for part in value.split(",") if part.strip()} - {
+            "completed", "failed", "error", "interrupted", "cancelled",
+        }:
+            raise ValueError("Notification statuses must be terminal execution statuses")
+        return value
 
     @field_validator("app_env")
     @classmethod
