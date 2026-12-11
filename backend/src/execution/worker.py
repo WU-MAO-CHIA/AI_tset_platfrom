@@ -146,6 +146,8 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
         )
     else:
         workflow = {"workflow_outputs": params["workflow_outputs"]} if "workflow_outputs" in params else {}
+        if "workflow_reconciliation" in params:
+            workflow["workflow_reconciliation"] = params["workflow_reconciliation"]
         await ExecutionService._execute_all_cases_bg(
             record.id,
             list(params.get("case_ids") or []),

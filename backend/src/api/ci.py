@@ -100,6 +100,7 @@ def _summary(record: ExecutionRecord) -> dict:
         "failed": record.failed_count, "total": record.total_count,
         "report_url": f"/results/{record.id}",
         "junit_url": f"/api/v1/ci/executions/{record.id}/junit.xml",
+        "reconciliation_status": record.reconciliation.get("status") if record.reconciliation else None,
     }
 
 

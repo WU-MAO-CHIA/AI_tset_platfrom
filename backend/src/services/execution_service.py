@@ -285,6 +285,8 @@ class ExecutionService:
         params = {"case_ids": case_ids, "concurrency": concurrency}
         if isinstance(workflow_outputs, dict):
             params["workflow_outputs"] = {cid: workflow_outputs[cid] for cid in case_ids if cid in workflow_outputs}
+            if checklist.workflow_reconciliation:
+                params["workflow_reconciliation"] = checklist.workflow_reconciliation
         # 只排入佇列，由 ExecutionWorker 領取執行；參數於觸發當下存成快照
         await self._enqueue(
             record.id,
@@ -549,7 +551,8 @@ class ExecutionService:
                                     environment_overrides: Optional[dict] = None, *,
                                     case_environments: Optional[dict[str, Optional[str]]] = None,
                                     release_environment: Optional[Callable[[str], None]] = None,
-                                    workflow_outputs: Optional[dict[str, list[str]]] = None) -> None:
+                                    workflow_outputs: Optional[dict[str, list[str]]] = None,
+                                    workflow_reconciliation: Optional[dict] = None) -> None:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
@@ -561,6 +564,7 @@ class ExecutionService:
         settings = get_settings()
         sink = EventSink(execution_id)
         environment_overrides = environment_overrides or {}
+        reconciliation = None
 
         # 依實際使用的執行環境分組（spec 005）：案例的預設環境，或這次依類型改選的環境
         groups: dict[str, list[str]] = {}
@@ -677,7 +681,7 @@ class ExecutionService:
         try:
             if workflow_outputs is not None:
                 try:
-                    passed, failed, total = await ExecutionService._run_workflow_cases(
+                    passed, failed, total, outputs = await ExecutionService._run_workflow_cases(
                         execution_id, case_ids, workflow_outputs, case_number_map, sink,
                         targets={cid: targets.get(env_id) for env_id, group in groups.items() for cid in group},
                         unavailable=unavailable, case_versions=case_versions, case_scripts=case_scripts,
@@ -688,6 +692,13 @@ class ExecutionService:
                     if release_environment:
                         for env_id in groups:
                             release_environment(env_id)
+                if workflow_reconciliation:
+                    from src.services.workflow_reconciliation import evaluate_reconciliation
+
+                    reconciliation = (
+                        {"status": "skipped", "message": "流程階段未通過，略過交易對帳", "checks": []}
+                        if failed else await evaluate_reconciliation(workflow_reconciliation, outputs, AsyncSessionLocal)
+                    )
             else:
                 outcomes = await asyncio.gather(
                     *(run_reserved_group(e, g) for e, g in groups.items()), return_exceptions=True,
@@ -712,7 +723,8 @@ class ExecutionService:
             await sink.emit({"event": "execution_error", "execution_id": execution_id, "message": str(exc), "__done__": True})
             return
 
-        final_status = "completed" if failed == 0 else "failed"
+        reconciliation_passed = reconciliation is None or reconciliation["status"] == "passed"
+        final_status = "completed" if failed == 0 and reconciliation_passed else "failed"
 
         async with AsyncSessionLocal() as session:
             from datetime import datetime, timezone
@@ -724,6 +736,7 @@ class ExecutionService:
                 failed_count=failed,
                 total_count=total,
                 finished_at=datetime.now(),
+                **({"reconciliation": reconciliation} if reconciliation else {}),
             )
             await session.commit()
 
@@ -822,7 +835,7 @@ class ExecutionService:
         case_number_map: dict[str, str], sink: EventSink, *, targets: dict, unavailable: dict[str, str],
         case_versions: dict[str, int], case_scripts: dict[str, Optional[str]], case_variables: dict[str, dict[str, str]],
         case_data_inputs: dict[str, tuple[dict, list, Optional[dict]]], reports_dir: str,
-    ) -> tuple[int, int, int]:
+    ) -> tuple[int, int, int, dict[str, str]]:
         passed = 0
         workflow_inputs: dict[str, str] = {}
         stopped_at: str | None = None
@@ -850,7 +863,7 @@ class ExecutionService:
             await ExecutionService._record_checklist_case_result(
                 execution_id, case_id, case_number, case_versions.get(case_id, 1), position, result, target, sink,
             )
-        return passed, len(case_ids) - passed, len(case_ids)
+        return passed, len(case_ids) - passed, len(case_ids), workflow_inputs
 
     @staticmethod
     async def _run_checklist_case(

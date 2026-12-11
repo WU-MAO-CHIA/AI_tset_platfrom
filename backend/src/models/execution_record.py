@@ -59,6 +59,7 @@ class ExecutionRecord(Base, TimestampMixin):
     schedule_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     ci_token_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     ci_request_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    reconciliation: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

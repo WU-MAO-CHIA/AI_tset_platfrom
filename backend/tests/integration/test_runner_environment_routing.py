@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import sqlite3
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -16,6 +17,7 @@ from src.execution.worker import run_execution
 from src.main import app
 from src.models.case_result import CaseResult
 from src.models.checklist_item import ChecklistItem
+from src.models.db_connection import DBConnection
 from src.models.execution_record import ExecutionRecord
 from src.models.runner_environment import BUILTIN_ENVIRONMENT_ID, RunnerEnvironment
 from src.models.robot_script import RobotScript
@@ -133,9 +135,9 @@ async def test_disabled_environment_marks_cases_as_error(isolated_app, runners):
     assert (record.status, record.failed_count, record.total_count) == ("failed", 1, 3)
 
 
-@pytest.mark.parametrize("erp_fails", [False, True])
+@pytest.mark.parametrize(("erp_fails", "database_amount"), [(False, None), (True, None), (False, "99.0"), (False, "42")])
 async def test_ordered_workflow_passes_output_from_web_to_windows_runner(
-    isolated_app, runners, admin_headers, monkeypatch, erp_fails,
+    isolated_app, runners, admin_headers, monkeypatch, tmp_path, erp_fails, database_amount,
 ):
     env_id, case_ids, original_id = await _setup(isolated_app, runners["other_url"])
     scripts = [
@@ -144,11 +146,29 @@ async def test_ordered_workflow_passes_output_from_web_to_windows_runner(
         "*** Test Cases ***\nERP\n    Should Be Equal    ${ORDER_ID}    SO-098\n" + ("    Fail    Rejected\n" if erp_fails else ""),
         "*** Test Cases ***\nReview\n    Should Be Equal    ${ORDER_ID}    SO-098\n",
     ]
+    reconciliation = None
+    if database_amount is not None:
+        with sqlite3.connect(tmp_path / "orders.db") as database:
+            database.execute("CREATE TABLE orders (id TEXT, amount TEXT)")
+            database.execute("INSERT INTO orders (id, amount) VALUES (?, ?)", ("SO-098", database_amount))
+        database.close()
+        scripts[0] += "    Set Workflow Output    WEB_AMOUNT    42.00\n"
     async with isolated_app() as session:
         environment = await session.get(RunnerEnvironment, env_id)
         environment.kind = "windows"
         original = await session.get(ExecutionRecord, original_id)
         checklist_id = original.checklist_id
+        if database_amount is not None:
+            db = DBConnection(name="交易資料庫", connection_string=f"sqlite:///{(tmp_path / 'orders.db').as_posix()}",
+                              created_by="admin")
+            session.add(db)
+            await session.flush()
+            reconciliation = {
+                "lookup": {"connection_id": db.id, "sql": "SELECT amount FROM orders WHERE id = :id",
+                           "bindings": {"id": "ORDER_ID"}},
+                "checks": [{"label": "訂單金額", "left_variable": "WEB_AMOUNT", "right_source": "database",
+                            "right_field": "amount", "compare_as": "number"}],
+            }
         for position, (case_id, code) in enumerate(zip(case_ids, scripts)):
             session.add(ChecklistItem(checklist_id=checklist_id, test_case_id=case_id, position=position))
             session.add(RobotScript(test_case_id=case_id, rf_code=code))
@@ -157,6 +177,9 @@ async def test_ordered_workflow_passes_output_from_web_to_windows_runner(
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         path = f"/api/v1/checklists/{checklist_id}"
         settings = {"enabled": True, "outputs": {case_ids[0]: ["ORDER_ID"]}}
+        if reconciliation:
+            settings["outputs"][case_ids[0]].append("WEB_AMOUNT")
+            settings["reconciliation"] = reconciliation
         configured = await client.put(f"{path}/workflow", json=settings, headers=admin_headers)
         assert configured.json() == settings
         queued = await client.post(f"{path}/execute", json={"parallel_mode": True, "max_workers": 4}, headers=admin_headers)
@@ -169,13 +192,26 @@ async def test_ordered_workflow_passes_output_from_web_to_windows_runner(
         run = await session.get(ExecutionRecord, execution_id)
         assert (run.parallel_mode, run.max_workers) == (False, 1)
         assert run.params["workflow_outputs"] == settings["outputs"]
+        assert run.params.get("workflow_reconciliation") == reconciliation
 
     monkeypatch.setattr(ExecutionService, "_execute_all_cases_bg", staticmethod(REAL_EXECUTE_ALL))
     await run_execution(run)
     rows, record = await _results(isolated_app, execution_id)
     assert [row.runner_environment_id for row in rows] == [BUILTIN_ENVIRONMENT_ID, env_id, BUILTIN_ENVIRONMENT_ID]
     assert [row.status for row in rows] == (["passed", "failed", "skipped"] if erp_fails else ["passed"] * 3)
-    assert record.status == ("failed" if erp_fails else "completed")
+    reconciliation_failed = database_amount == "99.0"
+    assert record.status == ("failed" if erp_fails or reconciliation_failed else "completed")
+    if reconciliation:
+        assert record.reconciliation["status"] == ("failed" if reconciliation_failed else "passed")
+        assert record.reconciliation["checks"] == [{
+            "label": "訂單金額", "matched": not reconciliation_failed, "left": "42.00",
+            "right": database_amount, "error": None,
+        }]
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(f"/api/v1/executions/{execution_id}", headers=admin_headers)
+            assert response.json()["reconciliation"] == record.reconciliation
+            report = await client.get(f"/api/v1/executions/{execution_id}/export", headers=admin_headers)
+            assert "訂單金額" in report.text
     assert len(runners["other_calls"]) == 1
     assert len(runners["builtin_calls"]) == (1 if erp_fails else 2)
     report = Path(get_settings().execution_reports_dir) / execution_id / "R-001"

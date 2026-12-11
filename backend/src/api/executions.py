@@ -49,6 +49,7 @@ class ExecutionResponse(BaseModel):
     # 排程觸發時才有值；排程已刪除時 schedule_name 為 null
     schedule_id: Optional[str] = None
     schedule_name: Optional[str] = None
+    reconciliation: dict | None = None
 
 
 class ExecutionMediaItem(BaseModel):
@@ -106,6 +107,7 @@ async def get_execution(execution_id: str, db: AsyncSession = Depends(get_db)):
         "total_count": record.total_count,
         "schedule_id": record.schedule_id,
         "schedule_name": schedule_names.get(record.schedule_id),
+        "reconciliation": record.reconciliation,
     }
 
 
@@ -336,6 +338,7 @@ async def export_report(execution_id: str, db: AsyncSession = Depends(get_db)):
         "passed_count": record.passed_count,
         "failed_count": record.failed_count,
         "total_count": record.total_count,
+        "reconciliation": record.reconciliation,
         "elapsed_ms": (
             int((record.finished_at - record.started_at).total_seconds() * 1000)
             if record.started_at and record.finished_at

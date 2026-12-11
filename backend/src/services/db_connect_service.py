@@ -26,6 +26,13 @@ _DML_DDL_RE = re.compile(
 )
 
 
+def named_query_parameters(sql: str) -> set[str]:
+    query = _STRING_LITERAL_RE.sub(" ", sql)
+    query = _BLOCK_COMMENT_RE.sub(" ", query)
+    query = _LINE_COMMENT_RE.sub(" ", query)
+    return set(re.findall(r":([A-Za-z_][A-Za-z0-9_]*)", query))
+
+
 def _validate_sqlite_only(connection_string: str) -> None:
     """MVP 僅允許 SQLite（與文件一致），阻擋 postgres/mysql 等 SSRF/內網橫移。"""
     try:
@@ -151,10 +158,14 @@ class DBConnectionService:
     async def execute_query(self, connection_string: str, sql: str, timeout: int = 10) -> dict[str, Any]:
         return await asyncio.to_thread(self._execute_query, connection_string, sql, timeout)
 
-    async def fetch_test_rows(self, connection_string: str, sql: str, row_limit: int) -> dict[str, Any]:
-        return await asyncio.to_thread(self._fetch_test_rows, connection_string, sql, row_limit)
+    async def fetch_test_rows(
+        self, connection_string: str, sql: str, row_limit: int, parameters: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(self._fetch_test_rows, connection_string, sql, row_limit, parameters)
 
-    def _fetch_test_rows(self, connection_string: str, sql: str, row_limit: int) -> dict[str, Any]:
+    def _fetch_test_rows(
+        self, connection_string: str, sql: str, row_limit: int, parameters: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         _validate_sqlite_only(connection_string)
         _validate_select_only(sql)
         database = make_url(connection_string).database
@@ -168,7 +179,7 @@ class DBConnectionService:
                 connection.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
                 if hasattr(connection, "setlimit"):
                     connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
-                cursor = connection.execute(sql)
+                cursor = connection.execute(sql, parameters or {})
                 columns = [item[0] for item in cursor.description or ()]
                 if not columns or len(set(columns)) != len(columns):
                     raise ValueError("查詢必須回傳名稱唯一的欄位")

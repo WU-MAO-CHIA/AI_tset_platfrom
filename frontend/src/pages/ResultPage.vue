@@ -60,6 +60,20 @@
         </table>
       </div>
 
+      <section v-if="execution?.reconciliation" class="case-results" data-testid="reconciliation">
+        <h2>交易對帳</h2>
+        <p v-if="execution.reconciliation.message">{{ execution.reconciliation.message }}</p>
+        <table v-if="execution.reconciliation.checks.length" class="results-table">
+          <thead><tr><th>欄位</th><th>來源值</th><th>比對值</th><th>結果</th></tr></thead>
+          <tbody>
+            <tr v-for="check in execution.reconciliation.checks" :key="check.label" :class="check.matched ? 'row-passed' : 'row-failed'">
+              <td>{{ check.label }}</td><td>{{ check.left }}</td><td>{{ check.right ?? '—' }}</td>
+              <td>{{ check.matched ? '一致' : (check.error || '不一致') }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <div class="rf-report-tab">
         <template v-if="execution && isFinished(execution.status)">
           <!-- checklist 多案例時顯示案例選擇器 -->

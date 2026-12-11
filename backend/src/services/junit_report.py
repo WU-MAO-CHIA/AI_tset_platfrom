@@ -24,6 +24,13 @@ def render_junit(record: ExecutionRecord, results: list[CaseResult]) -> bytes:
         elif result.status != "passed":
             ET.SubElement(entry, "error", message=f"執行狀態 {result.status}")
 
+    reconciliation = record.reconciliation
+    if reconciliation and reconciliation["status"] != "skipped":
+        entry = ET.SubElement(suite, "testcase", classname="AutoTest", name="交易對帳", time="0")
+        if reconciliation["status"] == "failed":
+            ET.SubElement(entry, "failure", message="交易欄位不一致")
+        elif reconciliation["status"] != "passed":
+            ET.SubElement(entry, "error", message="交易對帳執行錯誤")
     if record.status != "completed" and not (suite.findall(".//failure") or suite.findall(".//error")):
         entry = ET.SubElement(suite, "testcase", classname="AutoTest", name="清單執行", time="0")
         ET.SubElement(entry, "error", message=f"執行狀態 {record.status}")

@@ -12,6 +12,11 @@ export interface ExecutionRecord {
   total_count: number
   schedule_id?: string | null
   schedule_name?: string | null
+  reconciliation?: {
+    status: 'passed' | 'failed' | 'error' | 'skipped'
+    message?: string
+    checks: Array<{ label: string; left: string; right: string | null; matched: boolean; error: string | null }>
+  } | null
 }
 
 export interface CaseResultItem {

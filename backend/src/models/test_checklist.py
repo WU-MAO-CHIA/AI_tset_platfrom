@@ -20,6 +20,7 @@ class TestChecklist(Base, TimestampMixin):
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(100), nullable=False)
     workflow_outputs: Mapped[Optional[dict[str, list[str]]]] = mapped_column(JSON(none_as_null=True), nullable=True)
+    workflow_reconciliation: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     items: Mapped[list["ChecklistItem"]] = relationship(
         "ChecklistItem", back_populates="checklist", cascade="all, delete-orphan", order_by="ChecklistItem.position"

@@ -39,6 +39,24 @@
     </div>
   </div>
 
+  {% if execution.reconciliation %}
+  <section>
+    <h2>交易對帳</h2>
+    {% if execution.reconciliation.message %}<p>{{ execution.reconciliation.message }}</p>{% endif %}
+    {% if execution.reconciliation.checks %}
+    <table>
+      <thead><tr><th>欄位</th><th>來源值</th><th>比對值</th><th>結果</th></tr></thead>
+      <tbody>
+        {% for check in execution.reconciliation.checks %}
+        <tr><td>{{ check.label }}</td><td>{{ check.left }}</td><td>{{ check.right if check.right is not none else '—' }}</td>
+          <td>{{ '一致' if check.matched else (check.error or '不一致') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <table>
     <thead>
       <tr>

@@ -54,6 +54,7 @@ async def enqueue_execution_notice(session: AsyncSession, record: ExecutionRecor
         "passed": record.passed_count,
         "failed": record.failed_count,
         "total": record.total_count,
+        "reconciliation_status": record.reconciliation.get("status") if record.reconciliation else None,
         "report_url": f"{settings.notification_public_base_url.rstrip('/')}{report_path}",
         "message": f"測試清單執行狀態 {record.status}，通過 {record.passed_count} / {record.total_count}",
     })
