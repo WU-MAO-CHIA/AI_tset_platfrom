@@ -47,7 +47,8 @@ class ExecutionRepository(BaseRepository[ExecutionRecord]):
         return True
 
     async def create_for_checklist(
-        self, checklist_id: str, parallel_mode: bool, max_workers: int, schedule_id: Optional[str] = None
+        self, checklist_id: str, parallel_mode: bool, max_workers: int, schedule_id: Optional[str] = None,
+        *, ci_token_id: str | None = None, ci_request_key: str | None = None,
     ) -> ExecutionRecord:
         return await self.create(
             checklist_id=checklist_id,
@@ -57,6 +58,8 @@ class ExecutionRepository(BaseRepository[ExecutionRecord]):
             parallel_mode=parallel_mode,
             max_workers=max_workers,
             schedule_id=schedule_id,
+            ci_token_id=ci_token_id,
+            ci_request_key=ci_request_key,
         )
 
     async def create_for_trial_run(self, source_case_id: str) -> ExecutionRecord:

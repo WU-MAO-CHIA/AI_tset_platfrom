@@ -11,3 +11,17 @@
 - 在「資料庫連線」登記已存在的外部 SQLite 檔案。從案例詳細頁填入 SQL 和欄位對應，例如 `case_input` 對應 `CASE_INPUT`，並在 `.robot` 以 `${CASE_INPUT}` 讀取。使用 `ORDER BY` 固定資料列順序。查詢筆數須介於 1 筆與設定上限之間，最多 30 筆。結果頁展開「動態測資」可逐筆檢查。
 - 設定 `NOTIFICATION_WEBHOOK_URL` 並重啟後端。通知預設涵蓋清單失敗、錯誤、中斷與 Runner 新發生的離線、桌面鎖定。`NOTIFICATION_PUBLIC_BASE_URL` 用於產生前端結果連結。設定 `NOTIFICATION_WEBHOOK_SECRET` 時，接收端可驗證 `X-Autotest-Signature` 中以原始請求內容計算的 HMAC-SHA256。用 `Idempotency-Key` 去除重複投遞。「管理後台 → 執行通知」可查閱紀錄和重試失敗通知。
 - 管理員可在「執行環境 → 部署健檢」執行首跑。若設定 `DEPLOYMENT_SMOKE_URL`，首跑會從 Runner 檢查受測端點 TCP 連線。
+
+## CI/CD 首版
+
+管理員在清單詳細頁建立限該清單使用的憑證。明文只在建立時顯示，請存入 CI 的 `AUTOTEST_CI_TOKEN` 機密變數。把平台 URL 設成 `AUTOTEST_URL`，然後在 pipeline 執行下列命令。實際的清單 ID 與 CI 工作識別碼由 pipeline 代入。
+
+```text
+python backend/scripts/run_ci_checklist.py CHECKLIST_ID --request-id PIPELINE_JOB_ID --junit junit.xml
+```
+
+同一憑證與 `--request-id` 組合會傳回既有的執行。案例全部通過時程式回傳 0，未通過時回傳 1，連線或等待逾時回傳 2。設定 CI 在成功與失敗時都收集 `junit.xml`。
+
+- `POST /api/v1/ci/checklists/{checklist_id}/executions` 接受 `Authorization: Bearer` 及 `Idempotency-Key`，回傳執行 ID。
+- `GET /api/v1/ci/executions/{execution_id}` 回傳終態與執行摘要。
+- `GET /api/v1/ci/executions/{execution_id}/junit.xml` 提供終態報告。

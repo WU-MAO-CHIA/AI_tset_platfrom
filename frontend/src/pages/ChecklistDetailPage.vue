@@ -145,6 +145,8 @@
     </div>
 
     <!-- 執行歷史區 -->
+    <CiTokenPanel v-if="authStore.isAdmin" :key="checklist.id" :checklist-id="checklist.id" class="section" />
+
     <div class="section" data-testid="execution-history">
       <h2>執行歷史</h2>
       <div v-if="executions.length === 0" class="empty">尚無執行紀錄</div>
@@ -212,6 +214,7 @@ import {
 import { executeChecklist } from '../services/executionApi'
 import { useAuthStore } from '../stores/authStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
+import CiTokenPanel from '../components/CiTokenPanel.vue'
 import RunnerEnvironmentSelect from '../components/RunnerEnvironmentSelect/index.vue'
 import { kindOf, listEnvironments, type EnvironmentKind, type RunnerEnvironment } from '../services/runnerEnvironmentApi'
 import StatusBadge from '../components/StatusBadge/index.vue'

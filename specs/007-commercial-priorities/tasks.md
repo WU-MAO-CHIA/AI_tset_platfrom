@@ -11,7 +11,7 @@
 
 ## P1
 
-- [ ] 受限 CI 憑證、清單觸發、執行結果及 JUnit XML。
+- [X] 受限 CI 憑證、清單觸發、執行結果及 JUnit XML。
 - [ ] Web 與 Windows 跨 Runner 編排及交易對帳。
 - [ ] 可攜式 Robot Framework 測試包。
 - [ ] 案例版本差異、回復及 AI 修補驗證。

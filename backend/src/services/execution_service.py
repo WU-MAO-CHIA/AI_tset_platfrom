@@ -250,6 +250,9 @@ class ExecutionService:
         schedule_id: Optional[str] = None,
         linux_environment_id: Optional[str] = None,
         windows_environment_id: Optional[str] = None,
+        *,
+        ci_token_id: str | None = None,
+        ci_request_key: str | None = None,
     ) -> ExecutionRecord:
         """linux_environment_id / windows_environment_id：這次把整批同類型案例改送到指定環境
         （spec 005），呼叫端應先以 RunnerEnvironmentService.require_kind 驗證。"""
@@ -257,11 +260,15 @@ class ExecutionService:
         # 以 PARALLEL_MAX_WORKERS 為上限，避免請求直接決定 pabot --processes 數量
         max_workers = max(1, min(max_workers, get_settings().parallel_max_workers))
         checklist = await self._cl_repo.get_with_items(checklist_id)
+        if ci_token_id and (not checklist or not checklist.items):
+            raise ValueError("CI 執行需要至少一個測試案例")
+        ci_fields = {"ci_token_id": ci_token_id, "ci_request_key": ci_request_key} if ci_token_id else {}
         record = await self._exec_repo.create_for_checklist(
             checklist_id=checklist_id,
             parallel_mode=parallel_mode,
             max_workers=max_workers,
             schedule_id=schedule_id,
+            **ci_fields,
         )
         await self._session.flush()
 

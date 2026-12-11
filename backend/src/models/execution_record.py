@@ -27,6 +27,7 @@ class ExecutionRecord(Base, TimestampMixin):
         ),
         # worker 取下一筆：WHERE status='pending' ORDER BY priority DESC, queued_at
         Index("ix_execution_records_queue", "status", "priority", "queued_at"),
+        Index("ix_execution_ci_request", "ci_token_id", "ci_request_key", unique=True),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -56,6 +57,8 @@ class ExecutionRecord(Base, TimestampMixin):
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # 由排程觸發時記錄排程 ID（spec 004）；不設 FK，排程刪除後執行記錄照常保留
     schedule_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    ci_token_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    ci_request_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
