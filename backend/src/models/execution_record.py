@@ -28,6 +28,7 @@ class ExecutionRecord(Base, TimestampMixin):
         # worker 取下一筆：WHERE status='pending' ORDER BY priority DESC, queued_at
         Index("ix_execution_records_queue", "status", "priority", "queued_at"),
         Index("ix_execution_ci_request", "ci_token_id", "ci_request_key", unique=True),
+        Index("ix_execution_quality_window", "execution_type", "finished_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

@@ -14,6 +14,11 @@
 
       <div v-if="errorMsg" class="error-text" data-testid="dashboard-error">{{ errorMsg }}</div>
 
+      <details @toggle="showQuality = ($event.target as HTMLDetailsElement).open">
+        <summary>測試品質趨勢</summary>
+        <QualityDashboard v-if="showQuality" />
+      </details>
+
       <div class="stats">
         <div class="stat stat-running">
           <ElStatistic title="執行中" :value="data?.counts.running ?? 0" data-testid="stat-running">
@@ -120,6 +125,7 @@ import 'element-plus/es/components/table/style/css'
 import 'element-plus/es/components/table-column/style/css'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
 import StatusBadge from '../components/StatusBadge/index.vue'
+import QualityDashboard from '../components/QualityDashboard.vue'
 import { getDashboard, type Dashboard, type DashboardExecution } from '../services/dashboardApi'
 import type { Schedule } from '../services/scheduleApi'
 import { describeFrequency, formatScheduleTime, triggerLabel } from '../utils/scheduleFormat'
@@ -129,6 +135,7 @@ const REFRESH_SEC = 5
 const data = ref<Dashboard | null>(null)
 const loading = ref(false)
 const errorMsg = ref('')
+const showQuality = ref(false)
 
 async function load() {
   loading.value = true

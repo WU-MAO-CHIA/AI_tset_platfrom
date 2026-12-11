@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,7 @@ from src.models.test_case import TestCase
 from src.models.test_checklist import TestChecklist
 from src.scheduling.timing import as_utc
 from src.services.schedule_service import ScheduleService
+from src.services.quality_metrics import quality_metrics
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -58,6 +59,14 @@ class DashboardResponse(BaseModel):
     pending: list[DashboardExecution]
     # 已啟用的排程，依下次執行時間排列
     schedules: list[ScheduleResponse]
+
+
+@router.get("/dashboard/quality")
+async def get_quality_dashboard(
+    days: int = Query(30, ge=7, le=90), manual_minutes: float = Query(0, ge=0, le=240),
+    db: AsyncSession = Depends(get_db),
+):
+    return await quality_metrics(db, datetime.now().date(), days, manual_minutes)
 
 
 async def _serialize_executions(db: AsyncSession, records: list[ExecutionRecord]) -> list[dict]:

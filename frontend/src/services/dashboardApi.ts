@@ -34,3 +34,20 @@ export interface Dashboard {
 
 export const getDashboard = (): Promise<Dashboard> =>
   apiClient.get('/admin/dashboard').then((r) => r.data)
+
+export interface QualityDashboard {
+  days: number
+  checked_cases: number
+  estimated_manual_hours: number
+  trend: Array<{ date: string; passed: number; failed: number; checklist_runs: number; failed_runs: number;
+                pass_rate: number | null; average_duration_ms: number | null }>
+  flaky_candidates: Array<{ case_id: string; case_number: string; case_name: string; case_version: number;
+                            script_sha256: string; runner_name: string | null; samples: number; flips: number; flip_rate: number }>
+}
+
+export async function getQualityDashboard(days: number, manualMinutes: number): Promise<QualityDashboard> {
+  const { data } = await apiClient.get<QualityDashboard>('/admin/dashboard/quality', {
+    params: { days, manual_minutes: manualMinutes },
+  })
+  return data
+}
