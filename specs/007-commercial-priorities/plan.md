@@ -51,3 +51,19 @@ Library    ${CURDIR}/../libs/WorkflowOutputLibrary.py
 ## 交易對帳
 
 在跨 Runner 流程定義交易與欄位輸出，例如 `ORDER_ID`、`WEB_AMOUNT` 和 `ERP_STATE`。交易對帳可以比對不同階段提供的欄位，也可經登記的唯讀 SQLite 連線比對資料庫欄位。資料庫查詢以 `:id` 等具名參數綁定交易識別碼，每次查詢須回傳一筆資料。數值比對會把 `42.00` 與 `42` 視為相同金額。欄位不一致會使清單執行判定失敗，結果頁和離線報告會保留欄位差異，CI 的 JUnit XML 也會回報對帳失敗。
+
+## 腳本版本與定位器修補
+
+案例詳細頁的「Robot Framework 腳本版本」可檢查變更者、差異和內容指紋，也可試跑舊版或回復。回復會保留新版本。對於要修補的案例，先試跑目前儲存的腳本，再使用頁面探勘帶入實際元素目錄。AI 可提出單一定位器替換，預覽差異後可先試跑或套用並重跑。若腳本在檢視後被改過，系統會要求重新產生差異。
+
+## 私有化備份與還原
+
+備份涵蓋 SQLite 快照、Robot 腳本、附件及執行報告。從 `backend/` 以專案虛擬環境執行下列命令。停用服務後建立備份，可讓資料庫和執行產物位於同一維護時間點。
+
+```text
+python -m scripts.manage_backup create ../autotest-backup.zip
+python -m scripts.manage_backup verify ../autotest-backup.zip
+python -m scripts.manage_backup restore ../autotest-backup.zip ../autotest-restored
+```
+
+還原目的地須是尚未存在的同層目錄。完成後以還原的資料和相容的程式碼版本啟動，再以「部署健檢」驗收。遷移版本顯示在命令輸出。若要一起備份環境設定，可以在建立備份時加入 `--environment-file .env`，並將封存檔放在受控位置。若環境設定由獨立的機密管理系統提供，搬遷時沿用原有的加密金鑰。

@@ -76,6 +76,7 @@ class CaseResultItem(BaseModel):
     failure_message: Optional[str] = None
     runner_environment_name: Optional[str] = None
     data_iterations: list[DataIterationItem] | None = None
+    script_sha256: str | None = None
     media: list[ExecutionMediaItem]
 
 
@@ -214,6 +215,7 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
             "failure_message": cr.failure_message,
             "runner_environment_name": cr.runner_environment_name,
             "data_iterations": cr.data_iterations,
+            "script_sha256": cr.script_sha256,
             "media": media_items,
         })
 

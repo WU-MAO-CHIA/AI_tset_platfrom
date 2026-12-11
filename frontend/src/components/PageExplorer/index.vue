@@ -96,6 +96,7 @@ const props = defineProps<{ caseId: string }>()
 
 const emit = defineEmits<{
   (e: 'catalog-ready', catalog: ExploreElement[]): void
+  (e: 'catalog-session', id: string): void
 }>()
 
 const url = ref('')
@@ -106,6 +107,7 @@ const status = ref('')
 const steps = ref(0)
 const log = ref<Array<{ step: number; action: string; narrative?: string }>>([])
 const catalog = ref<ExploreElement[]>([])
+const catalogSessionId = ref('')
 const note = ref('')
 const error = ref('')
 const copiedIdx = ref<number | null>(null)
@@ -171,6 +173,7 @@ function poll(sessionId: string) {
         done = true
         running.value = false
         catalog.value = s.catalog ?? []
+        catalogSessionId.value = sessionId
         note.value = s.note ?? ''
         if (s.status === 'error' && !s.note) error.value = '探索失敗，請稍後再試'
       }
@@ -211,7 +214,9 @@ async function copy(text: string, idx: number) {
 }
 
 function applyCatalog() {
-  emit('catalog-ready', catalog.value.filter((el) => el.status === 'found'))
+  const found = catalog.value.filter((el) => el.status === 'found')
+  emit('catalog-ready', found)
+  emit('catalog-session', found.length ? catalogSessionId.value : '')
 }
 
 onUnmounted(stopPolling)

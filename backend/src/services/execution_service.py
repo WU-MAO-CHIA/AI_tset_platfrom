@@ -11,6 +11,7 @@ from typing import Optional
 from robot.utils import normalize
 
 from src.models.execution_media import ExecutionMedia
+from src.repositories.robot_script_repo import script_digest
 from src.services.report_service import ReportService
 from src.services.workflow_data import WORKFLOW_OUTPUT_FILE, merge_workflow_inputs, read_workflow_outputs
 
@@ -439,6 +440,7 @@ class ExecutionService:
                 failure_message=result.get("failure_message"),
                 position=0,
                 data_iterations=result.get("data_iterations"),
+                script_sha256=result.get("script_sha256"),
                 **_environment_fields(target),
             )
             cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
@@ -901,6 +903,7 @@ class ExecutionService:
                 execution_id=execution_id, test_case_id=case_id, case_version=case_version,
                 status=status, elapsed_ms=elapsed_ms, failure_message=failure_message, position=position,
                 data_iterations=result.get("data_iterations"), **_environment_fields(target),
+                script_sha256=result.get("script_sha256"),
             )
             row.media = [ExecutionMedia(**media) for media in result.get("media", [])]
             session.add(row)
@@ -965,6 +968,7 @@ class ExecutionService:
             "data_iterations": iterations,
             "media": media,
             "workflow_outputs": workflow_outputs,
+            "script_sha256": script_digest(robot_code),
         }
 
     @staticmethod
@@ -1111,12 +1115,13 @@ class ExecutionService:
             fallback_reason = "Pabot 執行逾時" if timed_out else "Pabot 未產生此案例的執行結果"
             if stderr_text:
                 fallback_reason = f"{fallback_reason}：{stderr_text[:200]}"
-            for cid, case_number, _code in resolved_scripts:
+            for cid, case_number, code in resolved_scripts:
                 outcomes[cid] = per_case.get(case_number, {
                     "status": "timeout" if timed_out else "error",
                     "elapsed_ms": 0,
                     "failure_message": fallback_reason,
                 })
+                outcomes[cid]["script_sha256"] = script_digest(code)
 
             media_by_case = await asyncio.to_thread(report.collect_pabot_media, Path(report_dest)) if per_case else {}
             result = await ExecutionService._save_pabot_results(
@@ -1185,7 +1190,8 @@ class ExecutionService:
                     timeout=timeout_sec + 140 + _RUNNER_BUSY_WAIT_SEC,
                 )
             except asyncio.TimeoutError:
-                return {"status": "timeout", "elapsed_ms": int(timeout_sec * 1000), "failure_message": "Execution timed out"}
+                return {"status": "timeout", "elapsed_ms": int(timeout_sec * 1000),
+                        "failure_message": "Execution timed out", "script_sha256": script_digest(robot_code)}
             finally:
                 if variables:
                     variable_file.unlink(missing_ok=True)
@@ -1202,6 +1208,7 @@ class ExecutionService:
                     ReportService().collect_media, Path(report_dest), Path(get_settings().execution_reports_dir),
                 )
 
+            result["script_sha256"] = script_digest(robot_code)
             return result
 
     @staticmethod

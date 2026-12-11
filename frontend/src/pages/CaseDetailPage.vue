@@ -146,7 +146,7 @@
       <!-- Tab 3：頁面探索（AI 駕駛無頭瀏覽器找元素定位器） -->
       <div v-show="editTab === 'explore'" class="tab-content">
         <p v-if="exploreApplied" class="explore-hint">✓ 元素目錄已帶入 AI 對話，切到「測試步驟」頁籤提問即可使用真實定位器。</p>
-        <PageExplorer :case-id="caseData.id" @catalog-ready="onCatalogReady" />
+        <PageExplorer :case-id="caseData.id" @catalog-ready="onCatalogReady" @catalog-session="repairExplorationId = $event" />
       </div>
     </template>
 
@@ -299,6 +299,12 @@
       </table>
       <p v-else-if="historyLoaded" class="empty">尚無執行紀錄</p>
     </div>
+    <details v-if="authStore.isEditor && !editing" class="section" @toggle="showScriptHistory = ($event.target as HTMLDetailsElement).open">
+      <summary>Robot Framework 腳本版本</summary>
+      <RobotScriptHistory v-if="showScriptHistory" :key="caseId" :case-id="caseId" :case-name="caseData.name"
+        :failed-execution-id="recentFailedExecutionId" :exploration-id="repairExplorationId"
+        @restored="rfCode = $event" />
+    </details>
   </div>
   <p v-else>載入中...</p>
 </template>
@@ -310,6 +316,7 @@ import { caseApi, type TestCaseDetail, type AttachmentRecord, type TestDataItem 
 import FileImporter from '../components/FileImporter/index.vue'
 import TestCaseForm from '../components/TestCaseForm/index.vue'
 import DbTestDataForm from '../components/DbTestDataForm.vue'
+import RobotScriptHistory from '../components/RobotScriptHistory.vue'
 import AIChatPanel from '../components/AIChatPanel/index.vue'
 import RFCodePreview from '../components/RFCodePreview/index.vue'
 import RFCodeEditor from '../components/RFCodeEditor/index.vue'
@@ -337,6 +344,9 @@ const viewTab = ref<'basic' | 'steps'>('basic')
 const mainSteps = ref('')
 const selectedModel = ref('claude-sonnet-4-6')
 const rfCode = ref('')
+const showScriptHistory = ref(false)
+const repairExplorationId = ref('')
+const recentFailedExecutionId = computed<string | undefined>(() => history.value.find(item => item.status === 'failed')?.execution_id)
 const exploreCatalog = ref<ExploreElement[]>([])
 const exploreApplied = ref(false)
 const chatMessages = ref<Array<{ role: string; content: string; created_at: string }>>([])

@@ -1017,6 +1017,7 @@ async def save_robot_script(
     body: RobotScriptRequest,
     service: CaseService = Depends(get_case_service),
     session: AsyncSession = Depends(get_db),
+    user=Depends(require_editor_or_above),
 ):
     """Save Robot Framework script — write to DB and sync to disk. Empty rf_code deletes the record."""
     from src.repositories.robot_script_repo import RobotScriptRepository
@@ -1029,7 +1030,7 @@ async def save_robot_script(
 
     # Empty rf_code = delete RF script
     if not body.rf_code or not body.rf_code.strip():
-        await repo.delete_by_case_id(case_id)
+        await repo.delete_by_case_id(case_id, user.username)
         # Remove disk file
         settings = get_settings()
         file_path = os.path.join(settings.robot_scripts_dir, f"{case.case_number}.robot")
@@ -1038,7 +1039,7 @@ async def save_robot_script(
         return {"case_number": case.case_number, "deleted": True}
 
     # Persist to DB (source of truth)
-    await repo.upsert(test_case_id=case_id, rf_code=body.rf_code)
+    await repo.upsert(test_case_id=case_id, rf_code=body.rf_code, saved_by=user.username, action="saved")
 
     # Sync to disk so RF CLI can execute it
     settings = get_settings()
@@ -1057,6 +1058,7 @@ async def upload_robot_script(
     file: UploadFile = File(..., description="Robot Framework .robot file"),
     service: CaseService = Depends(get_case_service),
     session: AsyncSession = Depends(get_db),
+    user=Depends(require_editor_or_above),
 ):
     """Upload Robot Framework script file — validate and persist."""
     from src.repositories.robot_script_repo import RobotScriptRepository
@@ -1099,7 +1101,7 @@ async def upload_robot_script(
 
     # Persist to DB
     repo = RobotScriptRepository(session)
-    await repo.upsert(test_case_id=case_id, rf_code=rf_code)
+    await repo.upsert(test_case_id=case_id, rf_code=rf_code, saved_by=user.username, action="uploaded")
 
     # Sync to disk
     settings = get_settings()
