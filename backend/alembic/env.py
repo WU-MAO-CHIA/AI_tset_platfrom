@@ -35,6 +35,7 @@ from src.models.user import User  # noqa: E402, F401
 from src.models.system_category import SystemCategory  # noqa: E402, F401
 from src.models.app_setting import AppSetting  # noqa: E402, F401
 from src.models.notification_delivery import NotificationDelivery  # noqa: E402, F401
+from src.models.ci_token import CIToken  # noqa: E402, F401
 
 target_metadata = Base.metadata
 

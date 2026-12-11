@@ -19,14 +19,15 @@ def test_command_runs_as_other_user_with_timeout(monkeypatch):
 
 
 def test_shared_dir_only_opened_when_running_as_other_user(monkeypatch, tmp_path):
-    d = tmp_path / "run"
-    d.mkdir(mode=0o700)
+    d = str(tmp_path / "run")
+    permission_changes = []
+    monkeypatch.setattr(es.os, "chmod", lambda path, mode: permission_changes.append((path, mode)))
     monkeypatch.setattr(get_settings(), "robot_run_as_user", "")
-    es._make_shared_dir(str(d))
-    assert d.stat().st_mode & 0o777 == 0o700
+    es._make_shared_dir(d)
+    assert permission_changes == []
     monkeypatch.setattr(get_settings(), "robot_run_as_user", "runner")
-    es._make_shared_dir(str(d))
-    assert d.stat().st_mode & 0o777 == 0o777
+    es._make_shared_dir(d)
+    assert permission_changes == [(d, 0o777)]
 
 
 def test_robot_env_has_captcha_token_but_no_secrets(monkeypatch):

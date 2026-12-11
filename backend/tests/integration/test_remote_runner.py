@@ -97,7 +97,10 @@ async def test_cancelling_backend_task_stops_remote_process(runner):
     await asyncio.wait_for(wait_until_free(), timeout=10)
 
 
-async def test_pabot_job_executes_on_runner(runner, tmp_path):
+async def test_pabot_job_executes_on_runner(runner, tmp_path, monkeypatch):
+    # 此情境模擬 Linux Runner，即使測試本身在 Windows 主機上執行。
+    build_argv = runner.build_argv
+    monkeypatch.setattr(runner, "build_argv", lambda spec: build_argv(spec, windows=False))
     (tmp_path / "robot_scripts").mkdir()
     (tmp_path / "results").mkdir()
     for name in ("A-001", "B-002"):

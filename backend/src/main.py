@@ -243,12 +243,15 @@ async def health_check():
 from src.api.auth import router as auth_router  # noqa: E402
 from src.api.admin import router as admin_router  # noqa: E402
 from src.api.cases import router as cases_router  # noqa: E402
+from src.api.ci import admin_router as ci_admin_router, router as ci_router  # noqa: E402
+from src.api.checklist_workflow import router as checklist_workflow_router  # noqa: E402
 from src.api.checklists import router as checklists_router  # noqa: E402
 from src.api.db_connections import router as db_connections_router  # noqa: E402
 from src.api.db_test_data import router as db_test_data_router  # noqa: E402
 from src.api.executions import router as executions_router  # noqa: E402
 from src.api.media import router as media_router  # noqa: E402
 from src.api.notifications import router as notifications_router  # noqa: E402
+from src.api.robot_package import router as robot_package_router  # noqa: E402
 from src.api.llm_models import router as llm_models_router  # noqa: E402
 from src.api.schedules import router as schedules_router  # noqa: E402
 from src.api.dashboard import router as dashboard_router  # noqa: E402
@@ -259,12 +262,16 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(cases_router, prefix="/api/v1")
+app.include_router(ci_router, prefix="/api/v1")
+app.include_router(ci_admin_router, prefix="/api/v1")
 app.include_router(checklists_router, prefix="/api/v1")
+app.include_router(checklist_workflow_router, prefix="/api/v1")
 app.include_router(db_connections_router, prefix="/api/v1")
 app.include_router(db_test_data_router, prefix="/api/v1")
 app.include_router(executions_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(notifications_router, prefix="/api/v1")
+app.include_router(robot_package_router, prefix="/api/v1")
 app.include_router(llm_models_router, prefix="/api/v1")
 app.include_router(schedules_router, prefix="/api/v1")
 app.include_router(internal_router, prefix="/api/v1")
