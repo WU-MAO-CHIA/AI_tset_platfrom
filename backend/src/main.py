@@ -253,6 +253,7 @@ from src.api.db_test_data import router as db_test_data_router  # noqa: E402
 from src.api.executions import router as executions_router  # noqa: E402
 from src.api.media import router as media_router  # noqa: E402
 from src.api.notifications import router as notifications_router  # noqa: E402
+from src.api.robot_package import router as robot_package_router  # noqa: E402
 from src.api.llm_models import router as llm_models_router  # noqa: E402
 from src.api.schedules import router as schedules_router  # noqa: E402
 from src.api.dashboard import router as dashboard_router  # noqa: E402
@@ -272,6 +273,7 @@ app.include_router(db_test_data_router, prefix="/api/v1")
 app.include_router(executions_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(notifications_router, prefix="/api/v1")
+app.include_router(robot_package_router, prefix="/api/v1")
 app.include_router(llm_models_router, prefix="/api/v1")
 app.include_router(schedules_router, prefix="/api/v1")
 app.include_router(internal_router, prefix="/api/v1")

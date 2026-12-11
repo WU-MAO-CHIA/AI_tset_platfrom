@@ -43,3 +43,7 @@ Library    ${CURDIR}/../libs/WorkflowOutputLibrary.py
 ```
 
 如果有輸出變數的階段使用資料庫動態測資，查詢必須回傳一筆。報告會排除用於交換變數的 `workflow_outputs.json`。
+
+## 可攜式 Robot Framework 測試包
+
+在清單詳細頁選擇「下載 Robot 測試包」。ZIP 包含 Robot 腳本、本機可解析的資源、平台依賴與變數範本。`manifest.json` 記錄案例版本、檔名、執行平台及需另行提供的依賴。解壓縮後依內附 README 使用標準 `robot` CLI 驗收單一案例。平台儲存的測資值、外部資料庫連線和憑證由執行者另行提供。交付前請檢視腳本內原有的硬編碼資料。

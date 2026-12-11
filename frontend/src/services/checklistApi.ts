@@ -80,6 +80,13 @@ export async function getChecklist(id: string): Promise<ChecklistDetail> {
   return res.data
 }
 
+export async function downloadRobotPackage(checklistId: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/checklists/${encodeURIComponent(checklistId)}/robot-package`, {
+    responseType: 'blob',
+  })
+  return data
+}
+
 export async function updateChecklistItems(id: string, caseIds: string[]): Promise<ChecklistDetail> {
   const res = await apiClient.put<ChecklistDetail>(`/checklists/${id}/items`, { case_ids: caseIds })
   return res.data

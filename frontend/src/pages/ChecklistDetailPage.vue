@@ -12,6 +12,9 @@
           管理案例
         </button>
         <button v-if="authStore.isEditor" class="btn-secondary" @click="openEditModal">編輯</button>
+        <button v-if="authStore.isEditor" class="btn-secondary" :disabled="exportingPackage || !checklist.items.length" @click="exportPackage">
+          {{ exportingPackage ? '正在匯出…' : '下載 Robot 測試包' }}
+        </button>
         <button v-if="authStore.isEditor" class="btn-danger" @click="handleDelete">刪除</button>
         <button
           data-testid="btn-execute"
@@ -216,6 +219,7 @@ import {
   type ChecklistItemDetail,
 } from '../services/checklistApi'
 import { executeChecklist } from '../services/executionApi'
+import { downloadRobotPackage } from '../services/checklistApi'
 import { useAuthStore } from '../stores/authStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
 import CiTokenPanel from '../components/CiTokenPanel.vue'
@@ -228,6 +232,26 @@ import { triggerLabel } from '../utils/scheduleFormat'
 import { formatDateTime } from '../utils/format'
 
 const openWorkflow = ref(false)
+const exportingPackage = ref(false)
+
+async function exportPackage() {
+  if (!checklist.value || exportingPackage.value) return
+  exportingPackage.value = true
+  errorMsg.value = ''
+  try {
+    const blob = await downloadRobotPackage(checklist.value.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'robot-test-package.zip'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    errorMsg.value = '無法匯出測試包，請確認清單至少有一個已儲存 Robot Framework 腳本的案例。'
+  } finally {
+    exportingPackage.value = false
+  }
+}
 
 
 const authStore = useAuthStore()
