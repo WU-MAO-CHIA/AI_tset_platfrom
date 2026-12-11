@@ -5,14 +5,15 @@
 - [X] 接上唯讀 SQLite 測資綁定、映射驗證、逐筆執行與報告。
 - [X] 接上 JSON Webhook 投遞、重試與管理後台紀錄。
 - [X] 接上管理員部署健檢及固定首跑案例。
-- [ ] 通過回歸、遷移與交付驗證。
+- [X] 通過回歸、遷移與交付驗證。
 - [ ] 依試點環境增設 PostgreSQL、MySQL 或 MSSQL 連線。
 - [ ] 支援通知模板及 Slack、Teams、LINE 或 Email 投遞。
 
 ## P1
 
 - [X] 受限 CI 憑證、清單觸發、執行結果及 JUnit XML。
-- [ ] Web 與 Windows 跨 Runner 編排及交易對帳。
+- [X] Web 與 Windows 跨 Runner 編排。
+- [ ] 跨 Web、API 與資料庫的交易對帳。
 - [ ] 可攜式 Robot Framework 測試包。
 - [ ] 案例版本差異、回復及 AI 修補驗證。
 - [ ] 私有化備份與還原。

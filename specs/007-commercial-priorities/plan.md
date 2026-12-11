@@ -25,3 +25,21 @@ python backend/scripts/run_ci_checklist.py CHECKLIST_ID --request-id PIPELINE_JO
 - `POST /api/v1/ci/checklists/{checklist_id}/executions` 接受 `Authorization: Bearer` 及 `Idempotency-Key`，回傳執行 ID。
 - `GET /api/v1/ci/executions/{execution_id}` 回傳終態與執行摘要。
 - `GET /api/v1/ci/executions/{execution_id}/junit.xml` 提供終態報告。
+
+## 跨 Runner 流程
+
+在清單詳細頁啟用「跨 Runner 流程」。案例依清單順序及各自的 Runner 設定執行，清單可由手動、排程或 CI 觸發。前一階段未通過時，後續階段會在結果中標為略過。執行一旦排入佇列就使用當時的階段順序與輸出名稱。
+
+例如在 Web 建單案例設定輸出 `ORDER_ID`，並從 `.robot` 使用下列方法。後續 Windows ERP 或 Web 查詢案例可讀取 `${ORDER_ID}`，並以此值回查交易。流程傳入的值會覆蓋同名的測資變數。
+
+```robotframework
+*** Settings ***
+Library    ${CURDIR}/../libs/WorkflowOutputLibrary.py
+
+*** Keywords ***
+傳遞訂單編號
+    [Arguments]    ${order_id}
+    Set Workflow Output    ORDER_ID    ${order_id}
+```
+
+如果有輸出變數的階段使用資料庫動態測資，查詢必須回傳一筆。報告會排除用於交換變數的 `workflow_outputs.json`。

@@ -1,7 +1,7 @@
 import uuid
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import String, Text
+from sqlalchemy import JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
@@ -19,6 +19,7 @@ class TestChecklist(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    workflow_outputs: Mapped[Optional[dict[str, list[str]]]] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     items: Mapped[list["ChecklistItem"]] = relationship(
         "ChecklistItem", back_populates="checklist", cascade="all, delete-orphan", order_by="ChecklistItem.position"

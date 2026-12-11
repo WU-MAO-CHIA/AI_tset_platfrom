@@ -59,7 +59,7 @@
           />
         </label>
       </div>
-      <p class="env-hint">桌面案例一次只跑一個；網頁案例與桌面案例會同時在各自的環境執行。</p>
+      <p class="env-hint">桌面案例一次只跑一個。平行執行時，網頁與桌面案例可在各自的環境同時執行。</p>
     </div>
 
     <!-- 案例列表區 -->
@@ -146,6 +146,10 @@
 
     <!-- 執行歷史區 -->
     <CiTokenPanel v-if="authStore.isAdmin" :key="checklist.id" :checklist-id="checklist.id" class="section" />
+    <details v-if="authStore.isEditor" class="section" @toggle="openWorkflow = ($event.target as HTMLDetailsElement).open">
+      <summary>跨 Runner 流程</summary>
+      <ChecklistWorkflowForm v-if="openWorkflow" :key="checklist.id" :checklist-id="checklist.id" :items="checklist.items" />
+    </details>
 
     <div class="section" data-testid="execution-history">
       <h2>執行歷史</h2>
@@ -215,12 +219,15 @@ import { executeChecklist } from '../services/executionApi'
 import { useAuthStore } from '../stores/authStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
 import CiTokenPanel from '../components/CiTokenPanel.vue'
+import ChecklistWorkflowForm from '../components/ChecklistWorkflowForm.vue'
 import RunnerEnvironmentSelect from '../components/RunnerEnvironmentSelect/index.vue'
 import { kindOf, listEnvironments, type EnvironmentKind, type RunnerEnvironment } from '../services/runnerEnvironmentApi'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import { confirmAction } from '../composables/useConfirm'
 import { triggerLabel } from '../utils/scheduleFormat'
 import { formatDateTime } from '../utils/format'
+
+const openWorkflow = ref(false)
 
 
 const authStore = useAuthStore()

@@ -12,6 +12,7 @@ from robot.utils import normalize
 
 from src.models.execution_media import ExecutionMedia
 from src.services.report_service import ReportService
+from src.services.workflow_data import WORKFLOW_OUTPUT_FILE, merge_workflow_inputs, read_workflow_outputs
 
 
 def _resolve_venv_python() -> str:
@@ -144,7 +145,7 @@ def _read_disk_robot_script(settings, case_number: Optional[str]) -> Optional[st
 
 def _copy_report_tree(source: str, destination: str) -> None:
     def ignore_links(directory: str, names: list[str]) -> list[str]:
-        return [name for name in names if os.path.islink(os.path.join(directory, name))]
+        return [name for name in names if name == WORKFLOW_OUTPUT_FILE or os.path.islink(os.path.join(directory, name))]
 
     shutil.copytree(source, destination, dirs_exist_ok=True, ignore=ignore_links)
 
@@ -260,6 +261,9 @@ class ExecutionService:
         # 以 PARALLEL_MAX_WORKERS 為上限，避免請求直接決定 pabot --processes 數量
         max_workers = max(1, min(max_workers, get_settings().parallel_max_workers))
         checklist = await self._cl_repo.get_with_items(checklist_id)
+        workflow_outputs = getattr(checklist, "workflow_outputs", None)
+        if isinstance(workflow_outputs, dict):
+            parallel_mode, max_workers = False, 1
         if ci_token_id and (not checklist or not checklist.items):
             raise ValueError("CI 執行需要至少一個測試案例")
         ci_fields = {"ci_token_id": ci_token_id, "ci_request_key": ci_request_key} if ci_token_id else {}
@@ -278,11 +282,13 @@ class ExecutionService:
 
         case_ids = [item.test_case_id for item in checklist.items]
         concurrency = max_workers if parallel_mode else 1
+        params = {"case_ids": case_ids, "concurrency": concurrency}
+        if isinstance(workflow_outputs, dict):
+            params["workflow_outputs"] = {cid: workflow_outputs[cid] for cid in case_ids if cid in workflow_outputs}
         # 只排入佇列，由 ExecutionWorker 領取執行；參數於觸發當下存成快照
         await self._enqueue(
             record.id,
-            params=_with_overrides({"case_ids": case_ids, "concurrency": concurrency},
-                                   linux_environment_id, windows_environment_id),
+            params=_with_overrides(params, linux_environment_id, windows_environment_id),
             priority=PRIORITY_CHECKLIST,
             total_count=len(case_ids),
         )
@@ -542,7 +548,8 @@ class ExecutionService:
     async def _execute_all_cases_bg(execution_id: str, case_ids: list[str], max_workers: int,
                                     environment_overrides: Optional[dict] = None, *,
                                     case_environments: Optional[dict[str, Optional[str]]] = None,
-                                    release_environment: Optional[Callable[[str], None]] = None) -> None:
+                                    release_environment: Optional[Callable[[str], None]] = None,
+                                    workflow_outputs: Optional[dict[str, list[str]]] = None) -> None:
         from sqlalchemy import select
         from sqlalchemy.orm import selectinload
         from src.core.config import get_settings
@@ -668,20 +675,34 @@ class ExecutionService:
                     release_environment(env_id)
 
         try:
-            outcomes = await asyncio.gather(
-                *(run_reserved_group(e, g) for e, g in groups.items()), return_exceptions=True,
-            )
-            for outcome in outcomes:
-                if isinstance(outcome, BaseException):
-                    raise outcome
-            passed = sum(o[0] for o in outcomes)
-            failed = sum(o[1] for o in outcomes)
-            total = sum(o[2] for o in outcomes)
-            if unavailable:
-                await ExecutionService._record_unavailable(
-                    execution_id, unavailable, case_number_map, case_versions, positions, sink)
-                failed += len(unavailable)
-                total += len(unavailable)
+            if workflow_outputs is not None:
+                try:
+                    passed, failed, total = await ExecutionService._run_workflow_cases(
+                        execution_id, case_ids, workflow_outputs, case_number_map, sink,
+                        targets={cid: targets.get(env_id) for env_id, group in groups.items() for cid in group},
+                        unavailable=unavailable, case_versions=case_versions, case_scripts=case_scripts,
+                        case_variables=case_variables, case_data_inputs=case_data_inputs,
+                        reports_dir=settings.execution_reports_dir,
+                    )
+                finally:
+                    if release_environment:
+                        for env_id in groups:
+                            release_environment(env_id)
+            else:
+                outcomes = await asyncio.gather(
+                    *(run_reserved_group(e, g) for e, g in groups.items()), return_exceptions=True,
+                )
+                for outcome in outcomes:
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                passed = sum(o[0] for o in outcomes)
+                failed = sum(o[1] for o in outcomes)
+                total = sum(o[2] for o in outcomes)
+                if unavailable:
+                    await ExecutionService._record_unavailable(
+                        execution_id, unavailable, case_number_map, case_versions, positions, sink)
+                    failed += len(unavailable)
+                    total += len(unavailable)
         except Exception as exc:
             async with AsyncSessionLocal() as session:
                 from datetime import datetime, timezone
@@ -765,60 +786,6 @@ class ExecutionService:
         passed = 0
         failed = 0
 
-        async def run_case(case_id: str, position: int) -> dict:
-            case_number = case_number_map.get(case_id)
-            report_dest = os.path.join(
-                settings.execution_reports_dir, execution_id, case_number or f"case_{position}"
-            )
-            if data_input := (case_data_inputs or {}).get(case_id):
-                source, test_data_items, actual_values = data_input
-                return await ExecutionService._run_db_test_rows(
-                    source=source, test_data_items=test_data_items, actual_values=actual_values,
-                    case_id=case_id, robot_code=case_scripts[case_id], timeout_sec=300,
-                    report_dest=report_dest, target=target,
-                )
-            return await ExecutionService._run_single_case_with_timeout(
-                case_id=case_id,
-                robot_code=case_scripts.get(case_id),
-                timeout_sec=300,
-                report_dest=report_dest,
-                target=target,
-                variables=case_variables.get(case_id),
-            )
-
-        async def record_result(case_id: str, position: int, result: dict) -> None:
-            case_number = case_number_map.get(case_id)
-            case_status = result.get("status", "error")
-
-            async with AsyncSessionLocal() as session:
-                from src.models.case_result import CaseResult
-                from src.models.base import generate_uuid
-                cr = CaseResult(
-                    id=generate_uuid(),
-                    execution_id=execution_id,
-                    test_case_id=case_id,
-                    case_version=case_versions.get(case_id, 1),
-                    status=case_status,
-                    elapsed_ms=result.get("elapsed_ms", 0),
-                    failure_message=result.get("failure_message"),
-                    position=position,
-                    data_iterations=result.get("data_iterations"),
-                    **_environment_fields(target),
-                )
-                cr.media = [ExecutionMedia(**media) for media in result.get("media", [])]
-                session.add(cr)
-                await session.commit()
-
-            await sink.emit({
-                "event": "case_completed",
-                "execution_id": execution_id,
-                "case_id": case_id,
-                "case_number": case_number or "",
-                "status": case_status,
-                "elapsed_ms": result.get("elapsed_ms", 0),
-                "message": result.get("failure_message") or "",
-            })
-
         for offset in range(0, len(case_ids), max_workers):
             batch = case_ids[offset:offset + max_workers]
             batch_positions = [(positions or {}).get(cid, idx) for idx, cid in enumerate(batch, offset)]
@@ -830,12 +797,18 @@ class ExecutionService:
                     "case_number": case_number_map.get(cid, ""),
                 })
             results = await asyncio.gather(
-                *(run_case(cid, pos) for cid, pos in zip(batch, batch_positions)), return_exceptions=True,
+                *(ExecutionService._run_checklist_case(
+                    cid, case_scripts.get(cid), target,
+                    report_dest=os.path.join(settings.execution_reports_dir, execution_id, case_number_map.get(cid) or f"case_{pos}"),
+                    variables=case_variables.get(cid), data_input=(case_data_inputs or {}).get(cid),
+                ) for cid, pos in zip(batch, batch_positions)), return_exceptions=True,
             )
             for cid, pos, result in zip(batch, batch_positions, results):
                 if isinstance(result, BaseException):
                     raise result
-                await record_result(cid, pos, result)
+                await ExecutionService._record_checklist_case_result(
+                    execution_id, cid, case_number_map.get(cid, ""), case_versions.get(cid, 1), pos, result, target, sink,
+                )
                 if result.get("status") == "passed":
                     passed += 1
                 else:
@@ -844,9 +817,90 @@ class ExecutionService:
         return passed, failed, len(case_ids)
 
     @staticmethod
+    async def _run_workflow_cases(
+        execution_id: str, case_ids: list[str], workflow_outputs: dict[str, list[str]],
+        case_number_map: dict[str, str], sink: EventSink, *, targets: dict, unavailable: dict[str, str],
+        case_versions: dict[str, int], case_scripts: dict[str, Optional[str]], case_variables: dict[str, dict[str, str]],
+        case_data_inputs: dict[str, tuple[dict, list, Optional[dict]]], reports_dir: str,
+    ) -> tuple[int, int, int]:
+        passed = 0
+        workflow_inputs: dict[str, str] = {}
+        stopped_at: str | None = None
+        for position, case_id in enumerate(case_ids):
+            case_number = case_number_map.get(case_id) or f"case_{position}"
+            target = targets.get(case_id)
+            if stopped_at is not None:
+                result = {"status": "skipped", "failure_message": f"前一階段 {stopped_at} 未通過，流程已停止"}
+            elif case_id in unavailable:
+                result = {"status": "error", "failure_message": unavailable[case_id]}
+            else:
+                await sink.emit({"event": "case_started", "execution_id": execution_id,
+                                 "case_id": case_id, "case_number": case_number})
+                result = await ExecutionService._run_checklist_case(
+                    case_id, case_scripts.get(case_id), target,
+                    report_dest=os.path.join(reports_dir, execution_id, case_number),
+                    variables=case_variables.get(case_id), data_input=case_data_inputs.get(case_id),
+                    workflow_inputs=workflow_inputs, output_names=workflow_outputs.get(case_id),
+                )
+            if result.get("status") == "passed":
+                passed += 1
+                workflow_inputs.update(result.pop("workflow_outputs", {}))
+            elif stopped_at is None:
+                stopped_at = case_number
+            await ExecutionService._record_checklist_case_result(
+                execution_id, case_id, case_number, case_versions.get(case_id, 1), position, result, target, sink,
+            )
+        return passed, len(case_ids) - passed, len(case_ids)
+
+    @staticmethod
+    async def _run_checklist_case(
+        case_id: str, robot_code: Optional[str], target, *, report_dest: str,
+        variables: Optional[dict[str, str]], data_input: Optional[tuple[dict, list, Optional[dict]]],
+        workflow_inputs: Optional[dict[str, str]] = None, output_names: Optional[list[str]] = None,
+    ) -> dict:
+        if data_input:
+            source, test_data_items, actual_values = data_input
+            return await ExecutionService._run_db_test_rows(
+                source=source, test_data_items=test_data_items, actual_values=actual_values,
+                case_id=case_id, robot_code=robot_code, timeout_sec=300, report_dest=report_dest,
+                target=target, workflow_inputs=workflow_inputs, output_names=output_names,
+            )
+        if workflow_inputs:
+            variables = merge_workflow_inputs(variables, workflow_inputs)
+        return await ExecutionService._run_single_case_with_timeout(
+            case_id=case_id, robot_code=robot_code, timeout_sec=300,
+            report_dest=report_dest, target=target, variables=variables,
+            **({"output_names": output_names} if output_names else {}),
+        )
+
+    @staticmethod
+    async def _record_checklist_case_result(
+        execution_id: str, case_id: str, case_number: str, case_version: int, position: int,
+        result: dict, target, sink: EventSink,
+    ) -> None:
+        from src.models.case_result import CaseResult
+
+        status = result.get("status", "error")
+        elapsed_ms = result.get("elapsed_ms", 0)
+        failure_message = result.get("failure_message")
+        async with AsyncSessionLocal() as session:
+            row = CaseResult(
+                execution_id=execution_id, test_case_id=case_id, case_version=case_version,
+                status=status, elapsed_ms=elapsed_ms, failure_message=failure_message, position=position,
+                data_iterations=result.get("data_iterations"), **_environment_fields(target),
+            )
+            row.media = [ExecutionMedia(**media) for media in result.get("media", [])]
+            session.add(row)
+            await session.commit()
+        await sink.emit({"event": "case_completed", "execution_id": execution_id, "case_id": case_id,
+                         "case_number": case_number, "status": status, "elapsed_ms": elapsed_ms,
+                         "message": failure_message or ""})
+
+    @staticmethod
     async def _run_db_test_rows(
         *, source: dict, test_data_items: list, actual_values: Optional[dict], case_id: str,
         robot_code: Optional[str], timeout_sec: float, report_dest: str, target,
+        workflow_inputs: Optional[dict[str, str]] = None, output_names: Optional[list[str]] = None,
     ) -> dict:
         from src.core.config import get_settings
         from src.services.db_test_data_service import DBTestDataSource, fetch_variables, resolve_connection
@@ -861,16 +915,23 @@ class ExecutionService:
             rows = await fetch_variables(data_source, connection_string)
         except ValueError as exc:
             return {"status": "error", "elapsed_ms": 0, "failure_message": str(exc)}
+        if output_names and len(rows) != 1:
+            return {"status": "error", "elapsed_ms": 0,
+                    "failure_message": "會輸出流程變數的階段，查詢須回傳一筆測資"}
 
         reports_root = Path(get_settings().execution_reports_dir).resolve()
         iterations = []
         media = []
+        workflow_outputs = {}
         for number, values in enumerate(rows, 1):
             row_dest = Path(report_dest) / f"row-{number}"
+            variables = _resolve_case_variables(test_data_items, actual_values, values)
+            if workflow_inputs:
+                variables = merge_workflow_inputs(variables, workflow_inputs)
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=case_id, robot_code=robot_code, timeout_sec=timeout_sec,
-                report_dest=str(row_dest), target=target,
-                variables=_resolve_case_variables(test_data_items, actual_values, values),
+                report_dest=str(row_dest), target=target, variables=variables,
+                **({"output_names": output_names} if output_names else {}),
             )
             report = row_dest / "report.html"
             report_path = None
@@ -881,6 +942,7 @@ class ExecutionService:
                 "elapsed_ms": result.get("elapsed_ms", 0), "report_path": report_path,
             })
             media.extend(result.get("media", []))
+            workflow_outputs.update(result.get("workflow_outputs", {}))
 
         failed = sum(row["status"] != "passed" for row in iterations)
         return {
@@ -889,6 +951,7 @@ class ExecutionService:
             "failure_message": f"{failed} / {len(rows)} 筆動態測資未通過" if failed else None,
             "data_iterations": iterations,
             "media": media,
+            "workflow_outputs": workflow_outputs,
         }
 
     @staticmethod
@@ -1067,6 +1130,7 @@ class ExecutionService:
         report_dest: Optional[str] = None,
         target=None,
         variables: Optional[dict[str, str]] = None,
+        output_names: Optional[list[str]] = None,
     ) -> dict:
         if robot_code is None:
             return {"status": "skipped", "elapsed_ms": 0, "failure_message": "尚無 RF 程式碼（請先透過 AI 對話生成或上傳）"}
@@ -1089,6 +1153,12 @@ class ExecutionService:
             if os.path.isdir(real_libs_dir):
                 import shutil as _shutil
                 await asyncio.to_thread(_shutil.copytree, real_libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
+            if output_names:
+                workflow_library = Path(__file__).resolve().parents[2] / "libs" / "WorkflowOutputLibrary.py"
+                destination = Path(tmp_dir) / "libs" / workflow_library.name
+                if not destination.is_file():
+                    destination.parent.mkdir(exist_ok=True)
+                    await asyncio.to_thread(shutil.copyfile, workflow_library, destination)
 
             try:
                 variable_file = Path(tmp_dir) / _CASE_VARIABLE_FILE
@@ -1106,6 +1176,12 @@ class ExecutionService:
             finally:
                 if variables:
                     variable_file.unlink(missing_ok=True)
+
+            if output_names and result.get("status") == "passed":
+                try:
+                    result["workflow_outputs"] = read_workflow_outputs(Path(tmp_dir) / WORKFLOW_OUTPUT_FILE, output_names)
+                except ValueError as exc:
+                    result.update(status="error", failure_message=str(exc))
 
             if report_dest:
                 await asyncio.to_thread(_copy_report_tree, tmp_dir, report_dest)
