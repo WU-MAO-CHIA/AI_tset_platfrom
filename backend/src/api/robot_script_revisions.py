@@ -19,7 +19,7 @@ from src.models.robot_script_revision import RobotScriptRevision
 from src.models.case_result import CaseResult
 from src.models.test_case import TestCase
 from src.repositories.robot_script_repo import RobotScriptRepository, ScriptConflict, script_digest
-from src.services.app_setting_service import AppSettingService
+from src.services.case_ai_policy import resolve_case_model
 from src.services.explore_session_store import create_session, get_session
 from src.services.locator_repair import catalog_locators, propose_locator, replace_locator
 from src.services.page_explorer_service import PageExplorerService, validate_explore_url
@@ -157,9 +157,9 @@ async def _repair_context(db: AsyncSession, case_id: str, body: RepairContext):
 
 @router.post("/{case_id}/robot-script/repair-proposal")
 async def create_repair_proposal(case_id: str, body: RepairContext, db: AsyncSession = Depends(get_db)):
-    await _case(db, case_id)
+    case = await _case(db, case_id)
     code, digest, failure, allowed = await _repair_context(db, case_id, body)
-    model = await AppSettingService(db).get_active_model()
+    model = await resolve_case_model(db, case.system_category)
     provider = get_provider(model, get_settings())
     try:
         old, new = await propose_locator(provider, code, failure, allowed)

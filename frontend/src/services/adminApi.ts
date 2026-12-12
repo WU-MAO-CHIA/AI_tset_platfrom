@@ -40,7 +40,11 @@ export interface SystemCategory {
   id: string
   name: string
   created_at: string
+  ai_policy?: CategoryAIPolicy
+  ollama_model?: string | null
 }
+
+export type CategoryAIPolicy = 'inherit' | 'local_only' | 'disabled'
 
 export const listSystemCategories = (): Promise<SystemCategory[]> =>
   apiClient.get('/admin/system-categories').then((r) => r.data)
@@ -53,6 +57,9 @@ export const renameSystemCategory = (id: string, name: string): Promise<SystemCa
 
 export const deleteSystemCategory = (id: string): Promise<{ deleted: boolean; affected_case_count: number }> =>
   apiClient.delete(`/admin/system-categories/${id}`).then((r) => r.data)
+
+export const updateCategoryAIPolicy = (id: string, aiPolicy: CategoryAIPolicy, ollamaModel: string | null) =>
+  apiClient.put(`/admin/system-categories/${id}/ai-policy`, { ai_policy: aiPolicy, ollama_model: ollamaModel })
 
 // ──────────────── LLM 設定 ────────────────
 

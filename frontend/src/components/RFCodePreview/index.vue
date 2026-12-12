@@ -58,6 +58,7 @@ const props = defineProps<{
   rfCodeOverride?: string
   chatMode?: boolean
   caseId?: string
+  systemCategory?: string
   // 試跑改用的執行環境（spec 005），未指定時用案例的預設環境
   environmentId?: string | null
 }>()
@@ -101,10 +102,13 @@ async function onTranslate() {
     const res = await caseApi.previewRfCode({
       main_steps: props.mainSteps,
       llm_model: props.selectedModel,
+      ...(props.caseId ? { case_id: props.caseId } : {}),
+      ...(props.systemCategory ? { system_category: props.systemCategory } : {}),
     })
     translatedCode.value = res.data.rf_code
-  } catch {
-    error.value = '翻譯失敗，請稍後重試'
+  } catch (err: any) {
+    const detail = err?.response?.data?.detail
+    error.value = typeof detail === 'string' ? detail : '翻譯失敗，請稍後重試'
   } finally {
     loading.value = false
   }

@@ -13,7 +13,7 @@
 
     <div class="field">
       <label>系統別</label>
-      <select v-model="form.system_category">
+      <select v-model="form.system_category" @change="emit('category-changed', form.system_category)">
         <option value="">（不指定）</option>
         <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
       </select>
@@ -68,6 +68,7 @@
         :selected-model="selectedModel"
         :rf-code-override="rfCode"
         :case-id="caseId"
+        :system-category="form.system_category"
         :chat-mode="false"
         data-testid="rf-preview"
       />
@@ -111,6 +112,7 @@ const emit = defineEmits<{
   (e: 'trial-run', executionId: string): void
   (e: 'update:main-steps', value: string): void
   (e: 'rf-buffered', content: string | null): void
+  (e: 'category-changed', category: string): void
 }>()
 
 /** True when CaseCreatePage provides mainSteps via prop (two-column layout). */

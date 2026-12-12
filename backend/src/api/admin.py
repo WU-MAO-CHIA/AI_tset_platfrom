@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, field_validator
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.schemas import DeletedResponse
@@ -157,6 +159,8 @@ class SystemCategoryResponse(BaseModel):
 
 class SystemCategoryListItem(SystemCategoryResponse):
     created_at: str
+    ai_policy: str
+    ollama_model: str | None = None
 
 
 class DeleteCategoryResponse(BaseModel):
@@ -164,12 +168,18 @@ class DeleteCategoryResponse(BaseModel):
     affected_case_count: int
 
 
+class CategoryAIPolicyRequest(BaseModel):
+    ai_policy: Literal["inherit", "local_only", "disabled"]
+    ollama_model: str | None = Field(default=None, max_length=160, pattern=r"^ollama:[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+
+
 @router.get("/system-categories", response_model=list[SystemCategoryListItem], dependencies=[Depends(require_admin)])
 async def list_system_categories(db: AsyncSession = Depends(get_db)):
     svc = SystemCategoryService(db)
     categories = await svc.list()
     return [
-        {"id": c.id, "name": c.name, "created_at": c.created_at.isoformat()}
+        {"id": c.id, "name": c.name, "created_at": c.created_at.isoformat(),
+         "ai_policy": c.ai_policy, "ollama_model": c.ollama_model}
         for c in categories
     ]
 
@@ -198,6 +208,22 @@ async def delete_system_category(category_id: str, db: AsyncSession = Depends(ge
     result = await svc.delete(category_id)
     await db.commit()
     return result
+
+
+@router.put("/system-categories/{category_id}/ai-policy", dependencies=[Depends(require_admin)])
+async def update_category_ai_policy(
+    category_id: str, body: CategoryAIPolicyRequest, db: AsyncSession = Depends(get_db),
+):
+    from src.repositories.system_category_repo import SystemCategoryRepository
+
+    category = await SystemCategoryRepository(db).get(category_id)
+    if category is None or category.is_deleted:
+        raise HTTPException(status_code=404, detail="系統別不存在")
+    if body.ai_policy == "local_only" and not body.ollama_model:
+        raise HTTPException(status_code=422, detail="請指定 ollama: 開頭的模型 ID")
+    category.ai_policy = body.ai_policy
+    category.ollama_model = body.ollama_model if body.ai_policy == "local_only" else None
+    return {"ai_policy": category.ai_policy, "ollama_model": category.ollama_model}
 
 
 # ──────────────────────────── LLM API Key 管理 ────────────────────────────

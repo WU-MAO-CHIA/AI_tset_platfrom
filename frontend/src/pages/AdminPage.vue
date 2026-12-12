@@ -92,22 +92,43 @@
       </div>
 
       <table class="data-table responsive-table">
-        <thead><tr><th>名稱</th><th>建立時間</th><th>操作</th></tr></thead>
+        <thead><tr><th>名稱</th><th>AI 政策</th><th>建立時間</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="c in categories" :key="c.id">
             <td class="cell-title">
               <span v-if="editingCatId !== c.id">{{ c.name }}</span>
               <input v-else v-model="editingCatName" @keyup.enter="submitRename(c)" />
             </td>
+            <td data-label="AI 政策">{{ aiPolicyLabels[c.ai_policy ?? 'inherit'] }}</td>
             <td data-label="建立時間">{{ formatDate(c.created_at) }}</td>
             <td class="actions cell-actions">
               <button v-if="editingCatId !== c.id" class="btn-secondary btn-sm" @click="startRename(c)">重新命名</button>
               <button v-else class="btn-secondary btn-sm" @click="submitRename(c)">儲存</button>
+              <button class="btn-secondary btn-sm" @click="openCategoryAI(c)">設定 AI 政策</button>
               <button class="btn-danger btn-sm" @click="onDeleteCat(c)">刪除</button>
             </td>
           </tr>
         </tbody>
       </table>
+
+      <div v-if="policyCategory" class="modal-overlay" @click.self="!savingPolicy && (policyCategory = null)">
+        <form class="modal" role="dialog" aria-modal="true" aria-labelledby="category-ai-title" @submit.prevent="saveCategoryAI">
+          <h3 id="category-ai-title">{{ policyCategory.name }}的 AI 政策</h3>
+          <label for="category-ai-mode">模型使用方式</label>
+          <select id="category-ai-mode" v-model="selectedPolicy" :disabled="savingPolicy">
+            <option v-for="(label, mode) in aiPolicyLabels" :key="mode" :value="mode">{{ label }}</option>
+          </select>
+          <template v-if="selectedPolicy === 'local_only'">
+            <label for="category-ai-model">Ollama 模型 ID</label>
+            <input id="category-ai-model" v-model.trim="policyModel" :disabled="savingPolicy" placeholder="ollama:qwen3:8b" maxlength="160" required />
+          </template>
+          <p v-if="policyError" class="error-msg" role="alert">{{ policyError }}</p>
+          <div class="modal-actions">
+            <button type="button" :disabled="savingPolicy" @click="policyCategory = null">取消</button>
+            <button class="btn-primary" type="submit" :disabled="savingPolicy">儲存</button>
+          </div>
+        </form>
+      </div>
 
       <div v-if="showCreateCat" class="modal-overlay" @click.self="showCreateCat = false">
         <div class="modal">
@@ -169,7 +190,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import * as adminApi from '../services/adminApi'
-import type { UserRecord, SystemCategory, LlmModel } from '../services/adminApi'
+import type { UserRecord, SystemCategory, LlmModel, CategoryAIPolicy } from '../services/adminApi'
 import { confirmAction } from '../composables/useConfirm'
 import { formatDate } from '../utils/format'
 import NotificationHistory from '../components/NotificationHistory.vue'
@@ -253,6 +274,46 @@ const newCatName = ref('')
 const catError = ref('')
 const editingCatId = ref<string | null>(null)
 const editingCatName = ref('')
+const aiPolicyLabels: Record<CategoryAIPolicy, string> = {
+  inherit: '沿用全域模型',
+  local_only: '僅使用私有 Ollama',
+  disabled: '停用 AI',
+}
+const policyCategory = ref<SystemCategory | null>(null)
+const selectedPolicy = ref<CategoryAIPolicy>('inherit')
+const policyModel = ref('')
+const policyError = ref('')
+const savingPolicy = ref(false)
+
+function openCategoryAI(category: SystemCategory) {
+  policyCategory.value = category
+  selectedPolicy.value = category.ai_policy ?? 'inherit'
+  policyModel.value = category.ollama_model ?? ''
+  policyError.value = ''
+}
+
+async function saveCategoryAI() {
+  const category = policyCategory.value
+  if (!category || savingPolicy.value) return
+  if (selectedPolicy.value === 'local_only' && !/^ollama:[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(policyModel.value)) {
+    policyError.value = '請輸入以 ollama: 開頭的模型 ID。'
+    return
+  }
+  savingPolicy.value = true
+  policyError.value = ''
+  try {
+    await adminApi.updateCategoryAIPolicy(
+      category.id, selectedPolicy.value, selectedPolicy.value === 'local_only' ? policyModel.value : null,
+    )
+    category.ai_policy = selectedPolicy.value
+    category.ollama_model = selectedPolicy.value === 'local_only' ? policyModel.value : null
+    policyCategory.value = null
+  } catch {
+    policyError.value = '無法儲存 AI 政策。'
+  } finally {
+    savingPolicy.value = false
+  }
+}
 
 async function loadCategories() {
   categories.value = await adminApi.listSystemCategories()

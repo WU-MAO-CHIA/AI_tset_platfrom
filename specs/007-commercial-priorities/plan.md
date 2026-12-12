@@ -99,3 +99,9 @@ python -m scripts.manage_backup restore ../autotest-backup.zip ../autotest-resto
 登入與驗證範本使用測試環境的受控端點。將 `AUTH_TEST_ENDPOINT` 設為 Runner 可達的測試端點。端點接收 JSON 欄位 `scenario`，以 HTTP 200 回傳 JSON 欄位 `status`。四組契約為 `success → verified`、`invalid → rejected`、`expired → expired` 與 `locked → locked`。
 
 訂單範本已驗證案例建立、Runner 分派、輸出宣告與對帳設定。驗證範本以 Robot Framework 對本機模擬端點執行四個情境並全部通過。
+
+## 系統別 AI 政策
+
+管理員在「管理後台 → 系統別管理」可設定沿用全域模型、僅使用私有 Ollama 或停用 AI。使用私有 Ollama 時，部署須設定 `OLLAMA_BASE_URL`，並在政策填入以 `ollama:` 開頭的模型 ID。該系統別套用指定模型，即使請求帶入其他模型。各系統別的既有案例預設沿用原本的模型行為。
+
+政策套用於有系統別的案例草稿、已儲存案例的 AI 對話與程式碼預覽、AI 頁面探勘、失敗試跑分析及定位器修補。建立案例時先選擇系統別，草稿 AI 才能套用對應政策。受政策限制的案例由管理員調整系統別。未指定系統別的草稿與既有的獨立 Runner API 仍使用全域設定。

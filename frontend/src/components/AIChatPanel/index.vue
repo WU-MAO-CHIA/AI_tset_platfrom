@@ -77,6 +77,7 @@ import TrialRunResult from './TrialRunResult.vue'
 
 const props = defineProps<{
   caseId?: string
+  systemCategory?: string
   selectedModel: string
   watchExecutionId?: string
   elementCatalog?: Array<Record<string, any>>
@@ -189,6 +190,7 @@ async function sendMessage() {
         history,
         catalog: props.elementCatalog ?? null,
         rf_code: props.rfCodeContext ?? null,
+        ...(props.systemCategory ? { system_category: props.systemCategory } : {}),
       })
       ;({ assistant_message, rf_code } = res.data)
     }
@@ -197,8 +199,10 @@ async function sendMessage() {
       emit('rf-updated', rf_code)
     }
   } catch (e: any) {
-    const detail = e?.message ? `：${e.message}` : ''
-    messages.value.push({ role: 'assistant', content: `發生錯誤${detail}，請稍後再試。`, created_at: new Date().toISOString() })
+    const detail = e?.response?.data?.detail
+    const fallback = e?.message ? `：${e.message}` : ''
+    const message = typeof detail === 'string' ? detail : `發生錯誤${fallback}，請稍後再試。`
+    messages.value.push({ role: 'assistant', content: message, created_at: new Date().toISOString() })
   } finally {
     loading.value = false
     scrollToBottom()

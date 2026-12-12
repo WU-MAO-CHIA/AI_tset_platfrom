@@ -511,10 +511,17 @@ class ExecutionService:
         """Phase 27: Trigger AI analysis for failed trial run and append suggestion."""
         from src.models.case_chat_message import CaseChatMessage, ChatMessageType
         from src.models.base import generate_uuid
+        from src.models.test_case import TestCase
         from src.core.config import get_settings
         from src.core.llm_provider import get_provider
+        from src.services.case_ai_policy import CaseAIUnavailable, resolve_case_model
 
         try:
+            case = await session.get(TestCase, case_id) if case_id else None
+            if case is None or case.is_deleted:
+                return
+            settings = get_settings()
+            model = await resolve_case_model(session, case.system_category, settings.default_llm_model)
             # Build analysis prompt
             prompt = ExecutionService._generate_trial_run_analysis_prompt(
                 case_name=case_name,
@@ -523,8 +530,7 @@ class ExecutionService:
             )
 
             # Call AI to get suggestion
-            settings = get_settings()
-            provider = get_provider(settings.default_llm_model, settings)
+            provider = get_provider(model, settings)
             suggestion = await provider.complete(prompt)
 
             # Save AI suggestion as chat message
@@ -537,6 +543,8 @@ class ExecutionService:
             )
             session.add(analysis_msg)
             await session.commit()
+        except CaseAIUnavailable:
+            return
         except Exception as e:
             # Silently fail if AI analysis fails
             import logging

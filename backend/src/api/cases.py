@@ -18,11 +18,12 @@ from src.models.test_case import TestCase
 from src.models.test_data import TestData
 from src.models.base import generate_uuid
 from src.repositories.test_case_repo import TestCaseRepository
+from src.repositories.system_category_repo import SystemCategoryRepository
 from src.repositories.execution_repo import ExecutionRepository
 from src.services.case_service import CaseService
 from src.services.media_service import MediaService
 from src.services.ai_service import AIService
-from src.services.app_setting_service import AppSettingService
+from src.services.case_ai_policy import resolve_case_model
 
 router = APIRouter(prefix="/cases", tags=["cases"], dependencies=[Depends(get_current_user)])
 
@@ -77,11 +78,14 @@ class AICompleteRequest(BaseModel):
     partial_steps: str
     llm_model: Optional[str] = None
     description: Optional[str] = None
+    system_category: Optional[str] = None
 
 
 class PreviewRFRequest(BaseModel):
     main_steps: str
     llm_model: Optional[str] = None
+    system_category: Optional[str] = None
+    case_id: Optional[str] = None
 
 
 class ChatRequest(BaseModel):
@@ -99,6 +103,7 @@ class ChatPreviewRequest(BaseModel):
     history: Optional[list[ChatTurnInput]] = None
     rf_code: Optional[str] = None
     catalog: Optional[list[dict[str, Any]]] = None
+    system_category: Optional[str] = None
 
 
 class RobotScriptRequest(BaseModel):
@@ -509,6 +514,12 @@ async def update_case(
 ):
     if body.runner_environment_id:
         await _require_selectable_environment(session, body.runner_environment_id)
+    if body.system_category is not None and current_user.role != "admin":
+        case = await session.get(TestCase, case_id)
+        if case and case.system_category and body.system_category != case.system_category:
+            category = await SystemCategoryRepository(session).get_by_name(case.system_category)
+            if category and category.ai_policy != "inherit":
+                raise HTTPException(403, detail="請由管理員調整受 AI 政策限制的案例系統別")
     try:
         await service.update(
             case_id,
@@ -581,7 +592,13 @@ async def preview_rf_code(body: PreviewRFRequest, session: AsyncSession = Depend
         raise HTTPException(422, detail={"error": "steps_too_long", "message": "main_steps exceeds 10000 characters"})
 
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    category = body.system_category
+    if body.case_id:
+        case = await session.get(TestCase, body.case_id)
+        if not case or case.is_deleted:
+            raise HTTPException(404, detail="案例不存在")
+        category = case.system_category
+    model = await resolve_case_model(session, category, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider)
     rf_code = await ai_service.preview_robot_code(
@@ -601,7 +618,7 @@ async def ai_complete_steps_preview(
 ):
     """AI complete without a saved case — no media context."""
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model = await resolve_case_model(session, body.system_category, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
     completed = await ai_service.complete_steps(
@@ -618,20 +635,16 @@ async def ai_complete_steps(
     body: AICompleteRequest,
     session: AsyncSession = Depends(get_db),
 ):
-    settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
-    provider = get_provider(model, settings)
-    ai_service = AIService(provider=provider)
-
-    from src.repositories.test_case_repo import TestCaseRepository
-    repo = TestCaseRepository(session)
-    case = await repo.get(case_id)
-    media_attachments = case.attachments if case else []
+    case = await TestCaseRepository(session).get(case_id)
+    if not case:
+        raise HTTPException(404, detail={"error": "not_found", "message": "案例不存在"})
+    model = await resolve_case_model(session, case.system_category, body.llm_model)
+    ai_service = AIService(provider=get_provider(model, get_settings()))
 
     completed = await ai_service.complete_steps(
         partial_steps=body.partial_steps,
-        description=body.description or (case.description if case else ""),
-        media_attachments=media_attachments,
+        description=body.description or case.description or "",
+        media_attachments=case.attachments,
     )
     return {"completed_steps": completed, "model_used": model}
 
@@ -643,7 +656,7 @@ async def chat_preview(
 ):
     """Stateless AI chat for the case-creation page — no case required, nothing persisted."""
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model = await resolve_case_model(session, body.system_category, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
 
@@ -733,10 +746,9 @@ async def explore_page(
     except ValueError as e:
         raise HTTPException(422, detail={"error": "bad_url", "message": str(e)})
 
-    credentials = _resolve_credential_vars(case.test_data, body.variables)
-
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model = await resolve_case_model(session, case.system_category, body.llm_model)
+    credentials = _resolve_credential_vars(case.test_data, body.variables)
     provider = get_provider(model, settings)
 
     embarked = launch_explore_session(
@@ -794,7 +806,7 @@ async def chat_with_ai(
     rf_code = rf_record.rf_code if rf_record else None
 
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model = await resolve_case_model(session, case.system_category, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
 

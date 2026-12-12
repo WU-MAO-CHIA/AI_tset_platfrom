@@ -92,6 +92,8 @@ export interface AICompleteResponse {
 export interface PreviewRFRequest {
   main_steps: string
   llm_model?: string
+  system_category?: string
+  case_id?: string
 }
 
 export interface PreviewRFResponse {
@@ -110,6 +112,7 @@ export interface ChatPreviewRequest {
   history?: Array<{ role: string; content: string }>
   rf_code?: string | null
   catalog?: Array<Record<string, any>> | null
+  system_category?: string
 }
 
 export interface ExploreElement {

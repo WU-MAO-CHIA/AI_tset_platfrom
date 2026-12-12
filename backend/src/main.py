@@ -14,6 +14,7 @@ from src.models.case_result import CaseResult
 from src.models.execution_event import ExecutionEvent
 from src.models.execution_media import ExecutionMedia
 from src.models.execution_record import ExecutionRecord
+from src.services.case_ai_policy import CaseAIUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,11 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+@app.exception_handler(CaseAIUnavailable)
+async def case_ai_unavailable_handler(request: Request, exc: CaseAIUnavailable) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
 
 
 @app.exception_handler(ValueError)

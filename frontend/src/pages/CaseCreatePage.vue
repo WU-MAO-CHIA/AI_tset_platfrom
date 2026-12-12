@@ -28,6 +28,7 @@
         :selected-model="selectedModel"
         @update:main-steps="mainSteps = $event"
         @rf-buffered="uploadedRfCode = $event"
+        @category-changed="systemCategory = $event"
         @saved="onSaved"
         @trial-run="onTrialRun"
       />
@@ -38,6 +39,8 @@
       <div class="split-layout">
         <section class="left-col">
           <AIChatPanel
+            :key="systemCategory"
+            :system-category="systemCategory"
             :selected-model="selectedModel"
             :rf-code-context="uploadedRfCode"
             @rf-updated="rfCode = $event"
@@ -45,6 +48,7 @@
         </section>
         <section class="right-col">
           <RFCodePreview
+            :system-category="systemCategory"
             :main-steps="mainSteps"
             :selected-model="selectedModel"
             :rf-code-override="rfCode"
@@ -74,6 +78,7 @@ import RFCodePreview from '../components/RFCodePreview/index.vue'
 const router = useRouter()
 const activeTab = ref<'basic' | 'steps'>('basic')
 const mainSteps = ref('')
+const systemCategory = ref('')
 // 模型集中於 /admin 管理：建立案例頁採用全域預設模型（FR-012 / FR-027），不提供選擇器
 const selectedModel = ref('')
 const rfCode = ref('')
