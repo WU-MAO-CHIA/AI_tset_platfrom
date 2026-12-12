@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
 from src.core.dependencies import get_current_user, require_editor_or_above
 from src.models.db_connection import DBConnection
-from src.services.db_connect_service import DBConnectionService
+from src.services.db_connect_service import DBConnectionService, seal_db_connection, validate_db_connection
 
 router = APIRouter(prefix="/db-connections", tags=["db-connections"], dependencies=[Depends(get_current_user)])
 
@@ -54,20 +54,21 @@ class QueryResultResponse(BaseModel):
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=DBConnectionResponse, dependencies=[Depends(require_editor_or_above)])
-async def create_connection(body: DBConnectionCreateRequest, db: AsyncSession = Depends(get_db)):
-    from src.services.db_connect_service import _validate_sqlite_only
-
+async def create_connection(body: DBConnectionCreateRequest, db: AsyncSession = Depends(get_db),
+                            user=Depends(require_editor_or_above)):
     if not body.name.strip() or len(body.name) > 100:
         raise HTTPException(status_code=422, detail="Invalid name")
     if len(body.connection_string) > 2000:
         raise HTTPException(status_code=422, detail="connection_string too long")
     try:
-        _validate_sqlite_only(body.connection_string)
+        url = validate_db_connection(body.connection_string)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    if url.get_backend_name() != "sqlite" and user.role != "admin":
+        raise HTTPException(status_code=403, detail="遠端測資資料庫須由管理員登記")
     conn = DBConnection(
         name=body.name,
-        connection_string=body.connection_string,
+        connection_string=seal_db_connection(body.connection_string),
         created_by=body.created_by,
         description=body.description,
     )

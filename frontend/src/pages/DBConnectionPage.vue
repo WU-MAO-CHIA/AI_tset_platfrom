@@ -64,8 +64,9 @@
         </label>
         <label class="field">
           <span>連線字串</span>
-          <input v-model="form.connectionString" placeholder="sqlite:///./data/mydb.db" />
+          <input v-model="form.connectionString" type="password" autocomplete="new-password" placeholder="sqlite:///./data/mydb.db" />
         </label>
+        <p v-if="authStore.isAdmin">可登記 SQLite 或部署設定已允許的 PostgreSQL、MySQL、SQL Server 唯讀連線。</p>
         <div class="form-actions">
           <button type="submit" class="btn-primary" :disabled="!form.name || !form.connectionString">新增連線</button>
           <span v-if="createError" class="error-text">{{ createError }}</span>

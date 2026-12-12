@@ -18,6 +18,14 @@
 
 可用 `NOTIFICATION_EXECUTION_TEMPLATE` 和 `NOTIFICATION_RUNNER_TEMPLATE` 自訂訊息。例如 `清單 $status，通過 $passed/$total，報告 $report_url` 或 `Runner $runner_name：$status`。管理後台會顯示事件管道、投遞狀態及重試結果。
 
+## 遠端測資資料庫
+
+遠端連接器是選配。從 `backend/` 安裝 `requirements-db-connectors.txt`，SQL Server 另需系統層的 Microsoft ODBC Driver 18。部署時設定 `TEST_DB_ALLOWED_TARGETS`，以逗號分隔資料庫協定、主機及連接埠。管理員可以登記允許的 PostgreSQL、MySQL 或 SQL Server 測試資料庫。請使用僅授權 SELECT 的資料庫使用者。PostgreSQL 與 MySQL 使用唯讀交易及 TLS 主機驗證，SQL Server 使用加密 ODBC 連線及部署提供的唯讀帳號。遠端連線字串在平台資料庫中以密文保存。[PostgreSQL TLS](https://www.postgresql.org/docs/current/libpq-connect.html) · [PyMySQL TLS](https://pymysql.readthedocs.io/en/latest/modules/connections.html) · [SQL Server ODBC 加密](https://learn.microsoft.com/en-us/sql/connect/odbc/major-version-differences)
+
+連線登記後可供手動查詢、案例動態測資或工作流程對帳使用。實機測試使用 `AUTOTEST_QA_POSTGRESQL_DSN`、`AUTOTEST_QA_MYSQL_DSN` 或 `AUTOTEST_QA_MSSQL_DSN`，只執行參數化的 `SELECT`。未提供的引擎會略過實機測試。
+
+本次在隔離 Docker 網路驗證了 PostgreSQL 17、MySQL 8.4 及 SQL Server 2022 搭配 ODBC Driver 18。三種引擎均通過自建測試 CA 的 TLS 驗證、連線探測與具名參數查詢。PostgreSQL 額外確認交易處於唯讀模式。
+
 ## CI/CD 首版
 
 管理員在清單詳細頁建立限該清單使用的憑證。明文只在建立時顯示，請存入 CI 的 `AUTOTEST_CI_TOKEN` 機密變數。把平台 URL 設成 `AUTOTEST_URL`，然後在 pipeline 執行下列命令。實際的清單 ID 與 CI 工作識別碼由 pipeline 代入。

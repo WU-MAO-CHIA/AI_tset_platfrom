@@ -6,7 +6,8 @@
 - [X] 接上 JSON Webhook 投遞、重試與管理後台紀錄。
 - [X] 接上管理員部署健檢及固定首跑案例。
 - [X] 通過回歸、遷移與交付驗證。
-- [ ] 依試點環境增設 PostgreSQL、MySQL 或 MSSQL 連線。
+- [X] 提供 PostgreSQL、MySQL 與 SQL Server 的唯讀連接器及加密連線字串。
+- [X] 在三種引擎的實際測試環境執行 TLS 與資料列查詢驗收。
 - [X] 支援通知模板及 Slack、Teams、LINE 或 Email 投遞。
 
 ## P1

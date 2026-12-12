@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     app_env: str = "dev"  # dev | prod (prod 啟用嚴格啟動檢查)
 
     database_url: str = "sqlite+aiosqlite:///./data/autotest.db"
+    test_db_allowed_targets: str = ""
+    test_db_ca_file: str = ""
     media_root: str = "./data/media"
     robot_scripts_dir: str = "./robot_scripts"
     execution_reports_dir: str = "./data/execution_reports"
