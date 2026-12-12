@@ -18,7 +18,30 @@ async def test_revisions_keep_edits_and_guard_restore_and_ai_locator_repair(isol
         async def complete(self, _prompt):
             return '{"old_locator":"css=#old","new_locator":"css=#current"}'
 
+    explored = []
+
+    class Explorer:
+        def __init__(self, *, read_only, goto_timeout_ms):
+            assert read_only
+
+        async def start(self):
+            explored.append("start")
+
+        async def goto(self, url):
+            explored.append(url)
+
+        async def snapshot(self):
+            return {"elements": [
+                {"xpath_unique": False, "recommended": "css=#ambiguous"},
+                {"xpath_unique": True, "recommended": "css=#current"},
+            ]}
+
+        async def close(self):
+            explored.append("close")
+
     monkeypatch.setattr(robot_script_revisions, "get_provider", lambda *_args: Provider())
+    monkeypatch.setattr(robot_script_revisions, "PageExplorerService", Explorer)
+    monkeypatch.setattr(robot_script_revisions, "validate_explore_url", lambda url: url)
     async with isolated_app() as session:
         case = Case(case_number="REV-001", name="Find element", main_steps="Find", created_by="admin")
         session.add(case)
@@ -44,6 +67,11 @@ async def test_revisions_keep_edits_and_guard_restore_and_ai_locator_repair(isol
         saved = (await client.get(f"{url}/revisions/{first['id']}", headers=admin_headers)).json()
         assert "-    Click    css=#edited" in saved["diff"]
         assert "+    Click    css=#old" in saved["diff"]
+        qa_url = "https://example.test/qa"
+        refresh_request = {"execution_id": failure.id, "page_url": qa_url}
+        stale = await client.post(f"{url}/repair-exploration", headers=admin_headers, json=refresh_request)
+        assert stale.status_code == 409
+        assert explored == []
 
         restore = f"{url}/revisions/{first['id']}/restore"
         blocked = await client.post(restore, headers=admin_headers, json={"expected_sha256": first["sha256"]})
@@ -54,6 +82,10 @@ async def test_revisions_keep_edits_and_guard_restore_and_ai_locator_repair(isol
         context = {"execution_id": failure.id, "exploration_id": exploration["session_id"]}
         proposed = await client.post(f"{url}/repair-proposal", headers=admin_headers, json=context)
         assert proposed.status_code == 200, proposed.text
+        refreshed = await client.post(f"{url}/repair-exploration", headers=admin_headers, json=refresh_request)
+        assert refreshed.status_code == 200, refreshed.text
+        assert explored == ["start", qa_url, "close"]
+        context["exploration_id"] = refreshed.json()["exploration_id"]
         change = {**context, **{key: proposed.json()[key] for key in ("old_locator", "new_locator", "expected_sha256")}}
         outside = await client.post(f"{url}/apply-repair", headers=admin_headers, json={**change, "new_locator": "css=#fake"})
         assert outside.status_code == 422

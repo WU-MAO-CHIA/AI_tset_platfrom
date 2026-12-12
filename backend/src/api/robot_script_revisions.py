@@ -20,8 +20,9 @@ from src.models.case_result import CaseResult
 from src.models.test_case import TestCase
 from src.repositories.robot_script_repo import RobotScriptRepository, ScriptConflict, script_digest
 from src.services.app_setting_service import AppSettingService
-from src.services.explore_session_store import get_session
+from src.services.explore_session_store import create_session, get_session
 from src.services.locator_repair import catalog_locators, propose_locator, replace_locator
+from src.services.page_explorer_service import PageExplorerService, validate_explore_url
 
 
 router = APIRouter(prefix="/cases", tags=["robot-script-versions"], dependencies=[Depends(require_editor_or_above)])
@@ -31,8 +32,15 @@ class RestoreRevision(BaseModel):
     expected_sha256: str | None = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class RepairContext(BaseModel):
+class FailedRepairRun(BaseModel):
     execution_id: str = Field(min_length=1, max_length=36)
+
+
+class ReexploreRepairRun(FailedRepairRun):
+    page_url: str = Field(min_length=1, max_length=2000)
+
+
+class RepairContext(FailedRepairRun):
     exploration_id: str = Field(min_length=1, max_length=36)
 
 
@@ -125,22 +133,26 @@ async def restore_revision(
     return {"rf_code": row.rf_code, "sha256": script_digest(row.rf_code)}
 
 
-async def _repair_context(db: AsyncSession, case_id: str, body: RepairContext):
+async def _failed_script(db: AsyncSession, case_id: str, execution_id: str):
     script = await RobotScriptRepository(db).get_by_case_id(case_id)
-    candidates = get_session(body.exploration_id)
-    if not candidates or candidates.get("case_id") != case_id or not candidates.get("catalog"):
-        raise HTTPException(status_code=409, detail="請重新探勘目標頁面並帶入元素目錄")
     if script is None:
         raise HTTPException(status_code=409, detail="請先儲存腳本")
     digest = script_digest(script.rf_code)
     failure = await db.scalar(select(CaseResult).where(
-        CaseResult.execution_id == body.execution_id, CaseResult.test_case_id == case_id,
+        CaseResult.execution_id == execution_id, CaseResult.test_case_id == case_id,
         CaseResult.status == "failed", CaseResult.script_sha256 == digest,
     ).limit(1))
     if failure is None:
         raise HTTPException(status_code=409, detail="請先試跑目前儲存的腳本，再選擇失敗執行")
-    allowed = catalog_locators(candidates["catalog"])
-    return script.rf_code, digest, failure.failure_message or "", allowed
+    return script.rf_code, digest, failure.failure_message or ""
+
+
+async def _repair_context(db: AsyncSession, case_id: str, body: RepairContext):
+    candidates = get_session(body.exploration_id)
+    if not candidates or candidates.get("case_id") != case_id or not candidates.get("catalog"):
+        raise HTTPException(status_code=409, detail="請重新探勘目標頁面並帶入元素目錄")
+    code, digest, failure = await _failed_script(db, case_id, body.execution_id)
+    return code, digest, failure, catalog_locators(candidates["catalog"])
 
 
 @router.post("/{case_id}/robot-script/repair-proposal")
@@ -156,6 +168,35 @@ async def create_repair_proposal(case_id: str, body: RepairContext, db: AsyncSes
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     diff = await asyncio.to_thread(diff_script, code, proposed, "AI 定位器修補")
     return {"old_locator": old, "new_locator": new, "expected_sha256": digest, "rf_code": proposed, "diff": diff}
+
+
+@router.post("/{case_id}/robot-script/repair-exploration")
+async def explore_for_repair(case_id: str, body: ReexploreRepairRun, db: AsyncSession = Depends(get_db)):
+    await _case(db, case_id)
+    await _failed_script(db, case_id, body.execution_id)
+    try:
+        page_url = await asyncio.to_thread(validate_explore_url, body.page_url.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Release the request's read transaction before starting an external browser.
+    await db.rollback()
+    explorer = PageExplorerService(read_only=True, goto_timeout_ms=12000)
+    try:
+        await asyncio.wait_for(explorer.start(), timeout=15)
+        await explorer.goto(page_url)
+        page = await explorer.snapshot()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="無法從指定測試頁面取得元素，請確認網址及頁面探勘服務") from exc
+    finally:
+        await explorer.close()
+
+    catalog = [{**element, "status": "found"} for element in page["elements"] if element.get("xpath_unique")]
+    if not catalog_locators(catalog):
+        raise HTTPException(status_code=422, detail="測試頁面沒有可比對的元素定位器")
+    snapshot = create_session(case_id, page_url, [])
+    snapshot.update(status="done", catalog=catalog)
+    return {"exploration_id": snapshot["session_id"]}
 
 
 @router.post("/{case_id}/robot-script/apply-repair")

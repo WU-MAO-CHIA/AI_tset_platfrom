@@ -24,8 +24,15 @@
     </section>
     <section>
       <h3>AI 定位器修補</h3>
-      <p v-if="!failedExecutionId || !explorationId">請先用目前的腳本試跑，並透過頁面探勘帶入元素目錄。</p>
-      <button v-if="failedExecutionId && explorationId" type="button" :disabled="working" @click="createRepair">產生定位器修補</button>
+      <p v-if="!failedExecutionId">請先用目前已儲存的腳本試跑。</p>
+      <template v-else>
+        <form @submit.prevent="createRepair(true)">
+          <label for="repair-page-url">失敗步驟的測試頁面網址</label>
+          <input id="repair-page-url" v-model.trim="pageUrl" type="url" maxlength="2000" :disabled="working" required />
+          <button type="submit" :disabled="working || !pageUrl">重新探勘並產生修補</button>
+        </form>
+        <button v-if="explorationId" type="button" :disabled="working" @click="createRepair(false)">使用既有元素目錄產生修補</button>
+      </template>
       <template v-if="proposal">
         <pre>{{ proposal.diff }}</pre>
         <button type="button" :disabled="working" @click="trialCode(proposal.rf_code)">先試跑修補</button>
@@ -85,6 +92,7 @@ const error = ref('')
 const working = ref(false)
 const proposal = ref<(RepairProposal & RepairContext) | null>(null)
 const trialResultId = ref<string | null>(null)
+const pageUrl = ref('')
 
 async function run(action: () => Promise<void>) {
   error.value = ''
@@ -127,11 +135,20 @@ async function trialCode(code: string) {
   })
 }
 
-async function createRepair() {
-  if (!props.failedExecutionId || !props.explorationId) return
+async function createRepair(refreshCatalog: boolean) {
+  const executionId = props.failedExecutionId
+  if (!executionId) return
   await run(async () => {
     proposal.value = null
-    const context = { execution_id: props.failedExecutionId!, exploration_id: props.explorationId! }
+    let explorationId = props.explorationId
+    if (refreshCatalog) {
+      const { data } = await apiClient.post<{ exploration_id: string }>(`${scriptUrl}/repair-exploration`, {
+        execution_id: executionId, page_url: pageUrl.value,
+      }, { timeout: 45_000 })
+      explorationId = data.exploration_id
+    }
+    if (!explorationId) return
+    const context = { execution_id: executionId, exploration_id: explorationId }
     const { data } = await apiClient.post<RepairProposal>(`${scriptUrl}/repair-proposal`, context)
     proposal.value = { ...data, ...context }
   })
@@ -170,5 +187,6 @@ onMounted(() => load())
 
 <style scoped>
 li { display: flex; gap: .75rem; align-items: center; margin: .3rem 0; flex-wrap: wrap; }
+form { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-bottom: .75rem; }
 pre { overflow: auto; max-height: 24rem; border: 1px solid var(--border, #ddd); padding: .75rem; }
 </style>

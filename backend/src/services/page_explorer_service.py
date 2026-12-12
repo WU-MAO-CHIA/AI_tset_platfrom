@@ -144,6 +144,8 @@ def validate_explore_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("只支援 http/https 網址")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("網址不得含登入憑證")
     try:
         infos = socket.getaddrinfo(parsed.hostname, None)
     except OSError:
@@ -176,11 +178,13 @@ class PageExplorerService:
         viewport: Optional[dict] = None,
         goto_timeout_ms: int = 30000,
         action_timeout_ms: int = 10000,
+        read_only: bool = False,
     ) -> None:
         self.screenshot_dir = screenshot_dir
         self.viewport = viewport or {"width": 1280, "height": 800}
         self.goto_timeout_ms = goto_timeout_ms
         self.action_timeout_ms = action_timeout_ms
+        self.read_only = read_only
         self._pw = None
         self._browser = None
         self._page = None
@@ -192,7 +196,8 @@ class PageExplorerService:
 
         self._pw = await async_playwright().start()
         self._browser = await self._pw.chromium.launch(headless=True)
-        context = await self._browser.new_context(viewport=self.viewport)
+        context_options = {"service_workers": "block"} if self.read_only else {}
+        context = await self._browser.new_context(viewport=self.viewport, **context_options)
         # 起始網址只檢查一次不夠：重導向、AI 點擊的連結、頁面內的 fetch 都可能連到內網，
         # 因此每個請求都重新檢查主機（含雲端 metadata 169.254.169.254）。
         await context.route("**/*", self._guard_request)
@@ -212,6 +217,9 @@ class PageExplorerService:
             self._snapshot = []
 
     async def _guard_request(self, route) -> None:
+        if self.read_only and route.request.method not in {"GET", "HEAD"}:
+            await route.abort("blockedbyclient")
+            return
         url = route.request.url
         scheme = urlparse(url).scheme
         if scheme in ("data", "blob", "about"):
