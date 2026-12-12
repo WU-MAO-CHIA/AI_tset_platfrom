@@ -35,6 +35,14 @@ export interface Dashboard {
 export const getDashboard = (): Promise<Dashboard> =>
   apiClient.get('/admin/dashboard').then((r) => r.data)
 
+export interface CancelQueueResult {
+  cancelled_ids: string[]
+  skipped_ids: string[]
+}
+
+export const cancelQueuedExecutions = (executionIds: string[]): Promise<CancelQueueResult> =>
+  apiClient.post('/admin/dashboard/queue/cancel', { execution_ids: executionIds }).then((r) => r.data)
+
 export interface QualityDashboard {
   days: number
   checked_cases: number

@@ -3,8 +3,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import DashboardPage from '../../src/pages/DashboardPage.vue'
 import * as dashboardApi from '../../src/services/dashboardApi'
+import { confirmAction } from '../../src/composables/useConfirm'
 
-vi.mock('../../src/services/dashboardApi', () => ({ getDashboard: vi.fn() }))
+vi.mock('../../src/services/dashboardApi', () => ({ getDashboard: vi.fn(), cancelQueuedExecutions: vi.fn() }))
+vi.mock('../../src/composables/useConfirm', () => ({ confirmAction: vi.fn() }))
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -52,6 +54,8 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.mocked(dashboardApi.getDashboard).mockReset().mockResolvedValue(dashboard())
+    vi.mocked(dashboardApi.cancelQueuedExecutions).mockReset()
+    vi.mocked(confirmAction).mockReset().mockResolvedValue(true)
   })
   afterEach(() => vi.useRealTimers())
 
@@ -78,5 +82,46 @@ describe('DashboardPage', () => {
     vi.mocked(dashboardApi.getDashboard).mockRejectedValue(new Error('boom'))
     const wrapper = await mountPage()
     expect(wrapper.find('[data-testid="dashboard-error"]').exists()).toBe(true)
+  })
+
+  it('cancels the selected queue items together and reports items that already left the queue', async () => {
+    const wrapper = await mountPage()
+    const cancel = wrapper.get('[data-testid="cancel-selected"]')
+    expect(cancel.attributes('disabled')).toBeDefined()
+
+    const selectAll = wrapper.get<HTMLInputElement>('input[aria-label="選取所有排隊項目"]')
+    await wrapper.get('input[aria-label="選取排隊項目 試跑：登入測試"]').setValue(true)
+    expect(selectAll.element.indeterminate).toBe(true)
+    await wrapper.get('input[aria-label="選取排隊項目 每日回歸"]').setValue(true)
+    expect(selectAll.element.checked).toBe(true)
+    expect(wrapper.text()).toContain('已選取 2 筆')
+    const refreshed = dashboard()
+    refreshed.pending = []
+    refreshed.counts.pending = 0
+    vi.mocked(dashboardApi.getDashboard).mockResolvedValue(refreshed)
+    vi.mocked(dashboardApi.cancelQueuedExecutions).mockResolvedValue({
+      cancelled_ids: ['e-2'], skipped_ids: ['e-3'],
+    })
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(dashboardApi.cancelQueuedExecutions).toHaveBeenCalledExactlyOnceWith(['e-2', 'e-3'])
+    expect(wrapper.get('[data-testid="queue-notice"]').text()).toContain('已取消 1 筆。另有 1 筆已離開佇列。')
+    expect(wrapper.find('[data-testid="cancel-selected"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the selected ids across refreshes and removes those no longer queued', async () => {
+    const wrapper = await mountPage()
+    await wrapper.get('input[aria-label="選取所有排隊項目"]').setValue(true)
+    const refreshed = dashboard()
+    refreshed.pending = [refreshed.pending[1]]
+    vi.mocked(dashboardApi.getDashboard).mockResolvedValue(refreshed)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.text()).toContain('已選取 1 筆')
+
+    vi.mocked(confirmAction).mockResolvedValue(false)
+    await wrapper.get('[data-testid="cancel-selected"]').trigger('click')
+    expect(dashboardApi.cancelQueuedExecutions).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

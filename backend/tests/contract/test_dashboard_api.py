@@ -5,9 +5,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from src.core.security import create_access_token
 from src.main import app
+from src.models.execution_event import ExecutionEvent
 from src.models.execution_record import ExecutionRecord
 from src.models.execution_schedule import ExecutionSchedule
 from src.models.test_checklist import TestChecklist
@@ -94,6 +96,38 @@ async def test_dashboard_admin_only(isolated_app, role):
     headers = {"Authorization": f"Bearer {create_access_token(sub=f'{role}1', role=role)}"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as c:
         assert (await c.get(URL)).status_code == 403
+        assert (await c.post(f"{URL}/queue/cancel", json={"execution_ids": ["p-high"]})).status_code == 403
+
+
+async def test_cancel_selected_queue_skips_running_and_updates_remaining_positions(client, isolated_app):
+    await _seed(isolated_app)
+    running_id = (await client.get(URL)).json()["running"][0]["id"]
+    ids = ["p-high", running_id, "p-early", "missing", "p-high"]
+
+    response = await client.post(f"{URL}/queue/cancel", json={"execution_ids": ids})
+    assert response.status_code == 200
+    assert response.json() == {"cancelled_ids": ["p-high", "p-early"], "skipped_ids": [running_id, "missing"]}
+
+    retry = await client.post(f"{URL}/queue/cancel", json={"execution_ids": ["p-high"]})
+    assert retry.json() == {"cancelled_ids": [], "skipped_ids": ["p-high"]}
+
+    async with isolated_app() as session:
+        for cancelled_id in ("p-high", "p-early"):
+            record = await session.get(ExecutionRecord, cancelled_id)
+            assert record.status == "cancelled"
+            assert record.finished_at is not None
+            event = (await session.scalars(
+                select(ExecutionEvent).where(ExecutionEvent.execution_id == cancelled_id)
+            )).one()
+            assert event.event == "execution_cancelled"
+            assert event.payload["__done__"] is True
+        survivor = await session.get(ExecutionRecord, "p-late")
+        assert survivor.status == "pending"
+        position = (await session.scalars(
+            select(ExecutionEvent).where(ExecutionEvent.execution_id == survivor.id)
+        )).one()
+        assert position.payload["ahead"] == 0
+        assert (await session.get(ExecutionRecord, running_id)).status == "running"
 
 
 async def test_dashboard_requires_login(isolated_app):

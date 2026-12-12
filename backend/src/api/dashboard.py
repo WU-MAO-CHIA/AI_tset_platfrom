@@ -1,10 +1,10 @@
-"""管理員監控儀表板：目前執行中、排隊中的執行與已啟用排程，只有 admin 可讀。"""
+"""管理員監控儀表板與佇列操作。"""
 
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,7 @@ from src.api.schedules import ScheduleResponse, _iso, _serialize
 from src.core.config import get_settings
 from src.core.database import get_db
 from src.core.dependencies import require_admin
+from src.execution.cancellation import cancel_pending_executions
 from src.models.execution_record import ExecutionRecord
 from src.models.execution_schedule import ExecutionSchedule
 from src.models.test_case import TestCase
@@ -59,6 +60,27 @@ class DashboardResponse(BaseModel):
     pending: list[DashboardExecution]
     # 已啟用的排程，依下次執行時間排列
     schedules: list[ScheduleResponse]
+
+
+class CancelQueueRequest(BaseModel):
+    execution_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(min_length=1)
+
+
+class CancelQueueResponse(BaseModel):
+    cancelled_ids: list[str]
+    skipped_ids: list[str]
+
+
+@router.post("/dashboard/queue/cancel", response_model=CancelQueueResponse)
+async def cancel_dashboard_queue(body: CancelQueueRequest, db: AsyncSession = Depends(get_db)):
+    cancelled = await cancel_pending_executions(db, body.execution_ids)
+    cancelled_set = set(cancelled)
+    await db.commit()
+    return {
+        "cancelled_ids": cancelled,
+        "skipped_ids": [execution_id for execution_id in dict.fromkeys(body.execution_ids)
+                        if execution_id not in cancelled_set],
+    }
 
 
 @router.get("/dashboard/quality")

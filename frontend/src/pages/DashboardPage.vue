@@ -63,8 +63,28 @@
       </section>
 
       <section>
-        <h2>排隊中</h2>
-        <ElTable :data="data?.pending ?? []" empty-text="佇列是空的" data-testid="table-pending">
+        <div class="queue-header">
+          <h2>排隊中</h2>
+          <div v-if="pending.length" class="queue-actions">
+            <span class="muted">已選取 {{ selectedIds.length }} 筆</span>
+            <ElButton type="danger" plain :disabled="!selectedIds.length || cancelling" :loading="cancelling"
+              data-testid="cancel-selected" @click="cancelSelected">取消所選排隊</ElButton>
+          </div>
+        </div>
+        <p v-if="queueNotice" role="status" data-testid="queue-notice">{{ queueNotice }}</p>
+        <p v-if="queueError" class="error-text" role="alert" data-testid="queue-error">{{ queueError }}</p>
+        <ElTable :data="pending" row-key="id" empty-text="佇列是空的" data-testid="table-pending">
+          <ElTableColumn width="56" align="center">
+            <template #header>
+              <input type="checkbox" class="queue-checkbox" aria-label="選取所有排隊項目"
+                :checked="allSelected" :indeterminate.prop="selectedIds.length > 0 && !allSelected"
+                :disabled="!pending.length || cancelling" @change="toggleAll" />
+            </template>
+            <template #default="{ row }">
+              <input v-model="selectedIds" :value="row.id" type="checkbox" class="queue-checkbox"
+                :aria-label="`選取排隊項目 ${targetLabel(row)}`" :disabled="cancelling" />
+            </template>
+          </ElTableColumn>
           <ElTableColumn label="順位" type="index" width="70" />
           <ElTableColumn label="項目" min-width="200">
             <template #default="{ row }">
@@ -114,7 +134,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { ElButton, ElConfigProvider, ElProgress, ElStatistic, ElTable, ElTableColumn } from 'element-plus'
 // 只載入用到元件的樣式，避免整包 element-plus CSS
@@ -126,7 +146,8 @@ import 'element-plus/es/components/table-column/style/css'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import QualityDashboard from '../components/QualityDashboard.vue'
-import { getDashboard, type Dashboard, type DashboardExecution } from '../services/dashboardApi'
+import { confirmAction } from '../composables/useConfirm'
+import { cancelQueuedExecutions, getDashboard, type Dashboard, type DashboardExecution } from '../services/dashboardApi'
 import type { Schedule } from '../services/scheduleApi'
 import { describeFrequency, formatScheduleTime, triggerLabel } from '../utils/scheduleFormat'
 
@@ -136,16 +157,60 @@ const data = ref<Dashboard | null>(null)
 const loading = ref(false)
 const errorMsg = ref('')
 const showQuality = ref(false)
+const pending = computed(() => data.value?.pending ?? [])
+const selectedIds = ref<string[]>([])
+const allSelected = computed(() => pending.value.length > 0 && selectedIds.value.length === pending.value.length)
+const cancelling = ref(false)
+const queueNotice = ref('')
+const queueError = ref('')
+let loadVersion = 0
 
 async function load() {
+  const version = ++loadVersion
   loading.value = true
   try {
-    data.value = await getDashboard()
+    const dashboard = await getDashboard()
+    if (version !== loadVersion) return
+    data.value = dashboard
+    const pendingIds = new Set(dashboard.pending.map(row => row.id))
+    selectedIds.value = selectedIds.value.filter(id => pendingIds.has(id))
     errorMsg.value = ''
   } catch {
-    errorMsg.value = '無法載入儀表板資料'
+    if (version === loadVersion) errorMsg.value = '無法載入儀表板資料'
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
+  }
+}
+
+function toggleAll(event: Event) {
+  selectedIds.value = (event.target as HTMLInputElement).checked ? pending.value.map(row => row.id) : []
+}
+
+async function cancelSelected() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || cancelling.value) return
+  cancelling.value = true
+  try {
+    const confirmed = await confirmAction({
+      title: `取消所選的 ${ids.length} 筆排隊項目？`,
+      message: '只有仍在排隊的項目會取消。',
+      confirmLabel: '取消排隊',
+      danger: true,
+    })
+    if (!confirmed) return
+    queueNotice.value = ''
+    queueError.value = ''
+    const result = await cancelQueuedExecutions(ids)
+    selectedIds.value = []
+    queueNotice.value = `已取消 ${result.cancelled_ids.length} 筆。`
+    if (result.skipped_ids.length) {
+      queueNotice.value += `另有 ${result.skipped_ids.length} 筆已離開佇列。`
+    }
+    await load()
+  } catch {
+    queueError.value = '無法確認取消結果。請重新整理後再試。'
+  } finally {
+    cancelling.value = false
   }
 }
 
@@ -196,6 +261,10 @@ h1 { margin-bottom: 4px; }
 section { margin-bottom: 32px; }
 section h2 { margin-bottom: 12px; }
 section :deep(.el-table) { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.queue-header, .queue-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.queue-header { justify-content: space-between; margin-bottom: 12px; }
+.queue-header h2 { margin: 0; }
+.queue-checkbox { width: 1rem; height: 1rem; margin: 0; accent-color: var(--brand-strong); vertical-align: middle; }
 
 .progress { display: flex; align-items: center; gap: 10px; }
 .progress :deep(.el-progress) { flex: 1; }

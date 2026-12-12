@@ -19,10 +19,10 @@ from src.core.dependencies import (
     require_editor_or_above,
 )
 from src.core.path_utils import safe_join
+from src.execution.cancellation import cancel_pending_executions, record_cancellation
 from src.execution.events import fetch_events_after
 from src.execution.recovery import TERMINAL_STATUSES
 from src.execution.worker import emit_queue_positions, get_worker
-from src.models.execution_event import ExecutionEvent
 from src.models.case_result import CaseResult
 from src.models.execution_record import ExecutionRecord
 from src.repositories.execution_repo import ExecutionRepository
@@ -118,66 +118,50 @@ async def get_execution(execution_id: str, db: AsyncSession = Depends(get_db)):
     dependencies=[Depends(require_editor_or_above)],
 )
 async def cancel_execution(execution_id: str, db: AsyncSession = Depends(get_db)):
+    if await cancel_pending_executions(db, [execution_id]):
+        await db.commit()
+        return await get_execution(execution_id, db)
+
+    # Release the write transaction before waiting for a running execution to stop.
+    await db.rollback()
+    record = await ExecutionRepository(db).get(execution_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    status = record.status
+    await db.rollback()
+    cancellation = get_worker().request_cancellation(execution_id) if status == "running" else None
+    if cancellation is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "not_cancellable", "status": status, "message": "目前無法取消此執行"},
+        )
+
+    task, control = cancellation
+    await asyncio.shield(asyncio.gather(task, return_exceptions=True))
     final_status = "cancelled"
     event_name = "execution_cancelled"
-    message = "已取消排隊"
+    message = "已取消執行"
+    if control.cancellation_unconfirmed:
+        final_status = "interrupted"
+        event_name = "execution_interrupted"
+        message = "執行已中斷，Runner 未確認停止"
+    result_count = select(func.count()).select_from(CaseResult).where(CaseResult.execution_id == execution_id)
     result = await db.execute(
         update(ExecutionRecord)
-        .where(ExecutionRecord.id == execution_id, ExecutionRecord.status == "pending")
-        .values(status=final_status, finished_at=datetime.now())
-    )
-    if result.rowcount == 0:
-        # SQLite 的 UPDATE 即使沒命中，也要先釋放交易再等待執行緒停止。
-        await db.rollback()
-        record = await ExecutionRepository(db).get(execution_id)
-        if record is None:
-            raise HTTPException(status_code=404, detail={"error": "not_found"})
-        status = record.status
-        await db.rollback()
-        cancellation = get_worker().request_cancellation(execution_id) if status == "running" else None
-        if cancellation is None:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "not_cancellable", "status": status, "message": "目前無法取消此執行"},
-            )
-        task, control = cancellation
-        await asyncio.shield(asyncio.gather(task, return_exceptions=True))
-        message = "已取消執行"
-        if control.cancellation_unconfirmed:
-            final_status = "interrupted"
-            event_name = "execution_interrupted"
-            message = "執行已中斷，Runner 未確認停止"
-        result_count = select(func.count()).select_from(CaseResult).where(CaseResult.execution_id == execution_id)
-        result = await db.execute(
-            update(ExecutionRecord)
-            .where(ExecutionRecord.id == execution_id, ExecutionRecord.status == "running")
-            .values(
-                status=final_status, finished_at=datetime.now(),
-                passed_count=result_count.where(CaseResult.status == "passed").scalar_subquery(),
-                failed_count=result_count.where(CaseResult.status != "passed").scalar_subquery(),
-            )
+        .where(ExecutionRecord.id == execution_id, ExecutionRecord.status == "running")
+        .values(
+            status=final_status, finished_at=datetime.now(),
+            passed_count=result_count.where(CaseResult.status == "passed").scalar_subquery(),
+            failed_count=result_count.where(CaseResult.status != "passed").scalar_subquery(),
         )
-        if result.rowcount == 0:
-            return await get_execution(execution_id, db)
-
-    db.add(ExecutionEvent(
-        execution_id=execution_id,
-        event=event_name,
-        payload={
-            "event": event_name,
-            "execution_id": execution_id,
-            "status": final_status,
-            "message": message,
-            "__done__": True,
-        },
-    ))
-    # 後面排隊的執行往前移一位
-    await emit_queue_positions(db)
-    from src.services.notification_service import enqueue_execution_notice
-
-    record = await db.get(ExecutionRecord, execution_id, populate_existing=True)
-    await enqueue_execution_notice(db, record)
-    await db.commit()
+        .returning(ExecutionRecord)
+        .execution_options(populate_existing=True)
+    )
+    record = result.scalar_one_or_none()
+    if record is not None:
+        await record_cancellation(db, record, event_name, message)
+        await emit_queue_positions(db)
+        await db.commit()
     return await get_execution(execution_id, db)
 
 
