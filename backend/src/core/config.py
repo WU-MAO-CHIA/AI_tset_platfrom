@@ -13,11 +13,13 @@ DEFAULT_ADMIN_PASSWORD = "admin"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True,
+    )
 
     app_env: str = "dev"  # dev | prod (prod 啟用嚴格啟動檢查)
 
-    database_url: str = "sqlite+aiosqlite:///./data/autotest.db"
+    database_url: str = Field(default="sqlite+aiosqlite:///./data/autotest.db", repr=False)
     test_db_allowed_targets: str = ""
     test_db_ca_file: str = ""
     media_root: str = "./data/media"
@@ -53,8 +55,8 @@ class Settings(BaseSettings):
     notification_email_from: str = ""
     notification_email_to: str = ""
 
-    anthropic_api_key: str = ""
-    openai_api_key: str = ""
+    anthropic_api_key: str = Field(default="", repr=False)
+    openai_api_key: str = Field(default="", repr=False)
     default_llm_model: str = "claude-sonnet-4-6"
     # 本地 Ollama 原生 API base URL（空字串＝未啟用本地模型）
     ollama_base_url: str = ""
@@ -65,13 +67,13 @@ class Settings(BaseSettings):
     # local：後端自己跑 robot（本機開發）；remote：交給獨立的 runner 容器（docker compose）
     execution_runner: str = "local"
     runner_url: str = "http://runner:9000"
-    runner_token: str = ""
+    runner_token: str = Field(default="", repr=False)
 
-    jwt_secret_key: str = "dev-secret-key-change-in-production"
+    jwt_secret_key: str = Field(default=DEFAULT_JWT_SECRET, repr=False)
     # 閒置逾時（分鐘）：每次通過驗證的請求都會換發新 token，閒置超過此時間才需重新登入
     jwt_expire_minutes: int = 10
     admin_username: str = "admin"
-    admin_password: str = "admin"
+    admin_password: str = Field(default=DEFAULT_ADMIN_PASSWORD, repr=False)
 
     @field_validator("jwt_secret_key")
     @classmethod

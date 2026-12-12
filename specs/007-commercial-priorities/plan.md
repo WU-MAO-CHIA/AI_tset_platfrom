@@ -91,3 +91,11 @@ python -m scripts.manage_backup restore ../autotest-backup.zip ../autotest-resto
 管理員可在「管理後台 → 測試資產」維護 DEV、UAT 或 STAGING 變數集及共用 `.resource`。變數在資料庫及佇列中皆以密文保存，管理介面遮罩機密值。設定 `TEST_GLOBAL_PROFILE` 為變數集名稱可提供全域值。手動執行清單時可選擇受測環境並覆寫同名的全域值。案例變數依序套用案例預設、受測環境、資料列、清單覆寫以及流程傳入值。
 
 案例可用 `Resource    ${CURDIR}/../resources/login.resource` 匯入已登記的共用 Keyword。系統會把資源放進 Runner 工作目錄，也會在下載測試包時一併輸出解析到的共用資源。
+
+## 驗收範本
+
+在「測試清單」選擇「從驗收範本建立」。訂單跨系統驗收會建立三個依序執行的案例，從 Web 取得訂單編號，交由 Windows ERP 核准，最後回 Web 確認並對帳。建立時指定 Linux 與 Windows Runner，執行前依範本列出的變數設定測試網址、元素定位器和 ERP 路徑，再選擇對應環境執行。
+
+登入與驗證範本使用測試環境的受控端點。將 `AUTH_TEST_ENDPOINT` 設為 Runner 可達的測試端點。端點接收 JSON 欄位 `scenario`，以 HTTP 200 回傳 JSON 欄位 `status`。四組契約為 `success → verified`、`invalid → rejected`、`expired → expired` 與 `locked → locked`。
+
+訂單範本已驗證案例建立、Runner 分派、輸出宣告與對帳設定。驗證範本以 Robot Framework 對本機模擬端點執行四個情境並全部通過。

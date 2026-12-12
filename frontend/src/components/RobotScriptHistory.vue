@@ -75,6 +75,7 @@ const url = `/cases/${encodeURIComponent(props.caseId)}/robot-script/revisions`
 const scriptUrl = `/cases/${encodeURIComponent(props.caseId)}/robot-script`
 const actions: Record<string, string> = {
   baseline: '初始', generated: 'AI 生成', saved: '編輯儲存', uploaded: '上傳', restored: '回復版本', deleted: '刪除腳本', repaired: 'AI 定位器修補',
+  template: '從驗收範本建立',
 }
 const revisions = ref<Revision[]>([])
 const selected = ref<RevisionDetails | null>(null)

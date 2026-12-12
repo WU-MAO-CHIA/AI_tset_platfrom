@@ -2,7 +2,10 @@
   <div class="page">
     <div class="page-header">
       <h1>測試清單</h1>
-      <button v-if="authStore.isEditor" class="btn-primary" @click="showCreate = true">建立清單</button>
+      <div v-if="authStore.isEditor" class="page-actions">
+        <button class="btn-secondary" @click="showTemplate = true">從驗收範本建立</button>
+        <button class="btn-primary" @click="showCreate = true">建立清單</button>
+      </div>
     </div>
 
     <!-- 搜尋欄 -->
@@ -68,6 +71,8 @@
       <button :disabled="page * pageSize >= total" @click="page++">下一頁</button>
     </div>
 
+    <ChecklistTemplatePicker v-if="showTemplate" @close="showTemplate = false" @created="openCreatedChecklist" />
+
     <!-- 建立清單 Modal -->
     <div v-if="showCreate" class="modal-overlay" @click.self="showCreate = false">
       <div class="modal" role="dialog" aria-modal="true">
@@ -85,13 +90,16 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { listChecklists, createChecklist, type Checklist } from '../services/checklistApi'
 import { useAuthStore } from '../stores/authStore'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import RunStrip from '../components/RunStrip/index.vue'
+import ChecklistTemplatePicker from '../components/ChecklistTemplatePicker.vue'
 import { formatDate, formatDateTime } from '../utils/format'
 
 const authStore = useAuthStore()
+const router = useRouter()
 
 const checklists = ref<Checklist[]>([])
 const total = ref(0)
@@ -103,7 +111,13 @@ const sortBy = ref('created_at')
 const sortOrder = ref<'asc' | 'desc'>('desc')
 
 const showCreate = ref(false)
+const showTemplate = ref(false)
 const newName = ref('')
+
+function openCreatedChecklist(id: string) {
+  showTemplate.value = false
+  void router.push(`/checklists/${id}`)
+}
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -173,6 +187,7 @@ onMounted(fetchChecklists)
 
 <style scoped>
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+.page-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 
 .search-bar { margin-bottom: 16px; }
 .search-bar input { width: 100%; max-width: 400px; }
