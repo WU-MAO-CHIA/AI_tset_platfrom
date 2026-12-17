@@ -77,3 +77,10 @@ backend/data/
 
 # MCP
 /Usersmark.mcpcodebase-memory/
+
+Automatic_Test.code-workspace
+/.claude/
+AGENTS.md
+start-dev-jobs.ps1
+start-dev.bat
+start-dev.ps1
