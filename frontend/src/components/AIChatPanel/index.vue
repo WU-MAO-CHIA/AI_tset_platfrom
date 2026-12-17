@@ -41,7 +41,10 @@
       <div v-if="loading" class="chat-bubble bubble-assistant loading-bubble">
         <div class="bubble-content">AI 思考中...</div>
       </div>
-      <div v-if="trialInProgress" class="chat-bubble bubble-assistant loading-bubble">
+      <div v-if="trialStreamMessage" class="chat-bubble bubble-assistant" role="status">
+        <div class="bubble-content">{{ trialStreamMessage }}</div>
+      </div>
+      <div v-else-if="trialInProgress" class="chat-bubble bubble-assistant loading-bubble">
         <div class="bubble-content">
           <template v-if="trialQueueAhead === null">試跑執行中，完成後將自動顯示結果...</template>
           <template v-else-if="trialQueueAhead === 0">試跑排隊中（下一個就輪到），完成後將自動顯示結果...</template>
@@ -92,6 +95,7 @@ const messages = ref<ChatMessage[]>([])
 const inputText = ref('')
 const loading = ref(false)
 const trialInProgress = ref(false)
+const trialStreamMessage = ref<string | null>(null)
 // 試跑排隊時前面還有幾筆；開始執行後為 null
 const trialQueueAhead = ref<number | null>(null)
 const messagesContainer = ref<HTMLElement | null>(null)
@@ -142,10 +146,20 @@ watch(() => props.watchExecutionId, (executionId) => {
   if (!executionId) return
   evtSource?.close()
   trialInProgress.value = true
+  trialStreamMessage.value = null
   trialQueueAhead.value = null
   evtSource = streamExecution(executionId, (data) => {
-    const event = data as { event?: string; ahead?: number }
-    if (event.event === 'execution_queued') {
+    const event = data as { event?: string; ahead?: number; message?: string; retrying?: boolean }
+    if (event.event === 'stream_error') {
+      trialStreamMessage.value = event.message ?? null
+      if (event.retrying === false) {
+        evtSource = null
+        trialInProgress.value = false
+        loadHistory()
+      }
+    } else if (event.event === 'stream_reconnected') {
+      trialStreamMessage.value = null
+    } else if (event.event === 'execution_queued') {
       trialQueueAhead.value = event.ahead ?? 0
     } else if (event.event === 'case_started') {
       trialQueueAhead.value = null
@@ -153,6 +167,7 @@ watch(() => props.watchExecutionId, (executionId) => {
     if (isTerminalEvent(data)) {
       evtSource = null
       trialInProgress.value = false
+      trialStreamMessage.value = null
       trialQueueAhead.value = null
       loadHistory()
     }

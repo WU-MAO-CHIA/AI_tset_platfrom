@@ -84,20 +84,24 @@ export function isTerminalEvent(data: unknown): boolean {
   return !!event && TERMINAL_EVENTS.includes(event)
 }
 
-const MAX_SSE_RETRIES = 3
-
 export function streamExecution(executionId: string, onEvent: (data: unknown) => void): EventSource {
   // Token is now sent via HttpOnly cookie, no need to pass in URL
   const evtSource = new EventSource(`/api/v1/executions/${executionId}/stream`, {
     withCredentials: true
   })
-  let consecutiveErrors = 0
+  let reconnecting = false
   let ended = false
   const closedState =
     typeof EventSource !== 'undefined' && typeof EventSource.CLOSED === 'number' ? EventSource.CLOSED : 2
 
+  evtSource.onopen = () => {
+    if (reconnecting) {
+      reconnecting = false
+      onEvent({ event: 'stream_reconnected' })
+    }
+  }
+
   evtSource.onmessage = (e) => {
-    consecutiveErrors = 0
     try {
       const data = JSON.parse(e.data)
       onEvent(data)
@@ -111,12 +115,13 @@ export function streamExecution(executionId: string, onEvent: (data: unknown) =>
   }
   evtSource.onerror = () => {
     if (ended) return
-    consecutiveErrors += 1
-    // EventSource 會在 readyState=CONNECTING 時自動帶 Last-Event-ID 重連；
-    // 僅在永久關閉或連續多次重試失敗後才回報錯誤
-    if (evtSource.readyState === closedState || consecutiveErrors >= MAX_SSE_RETRIES) {
-      evtSource.close()
-      onEvent({ event: 'execution_error', message: 'SSE connection failed' })
+    if (evtSource.readyState === closedState) {
+      ended = true
+      onEvent({ event: 'stream_error', retrying: false, message: '即時連線已中斷，請重新整理以取得最新狀態。' })
+    } else if (!reconnecting) {
+      // 保留原 EventSource，讓瀏覽器攜帶 Last-Event-ID 自動重連。
+      reconnecting = true
+      onEvent({ event: 'stream_error', retrying: true, message: '即時連線中斷，正在重連。' })
     }
   }
   return evtSource

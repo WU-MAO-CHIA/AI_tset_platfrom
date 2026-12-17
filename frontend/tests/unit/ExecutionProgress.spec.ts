@@ -77,12 +77,18 @@ describe('ExecutionProgress', () => {
     expect(wrapper.find('.error-message').text()).toContain('目前無法取消此執行')
   })
 
-  it('stays on the page when the stream connection fails', async () => {
+  it('keeps the execution running while the stream reconnects', async () => {
     const wrapper = mountAs('editor')
-    push({ event: 'execution_error', message: 'SSE connection failed' })
+    push({ event: 'stream_error', retrying: true, message: '即時連線中斷，正在重連。' })
     await flushPromises()
 
     expect(wrapper.emitted('completed')).toBeUndefined()
-    expect(wrapper.find('.error-message').text()).toContain('SSE connection failed')
+    expect(wrapper.find('[role="status"]').text()).toContain('正在重連')
+    expect(wrapper.find('.status-badge').text()).toContain('執行中')
+    expect(wrapper.find('.error-message').exists()).toBe(false)
+
+    push({ event: 'stream_reconnected' })
+    await flushPromises()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 })
