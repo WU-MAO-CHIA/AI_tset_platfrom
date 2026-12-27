@@ -1,0 +1,91 @@
+name: Notepad++ desktop test
+
+on:
+  push:
+    branches: [windows-notepadpp-smoke]
+    paths:
+      - .github/workflows/notepadpp.yml
+      - .github/scripts/RobotAnnotations.py
+      - runner/examples/notepadpp.robot
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notepadpp:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: runner
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          architecture: x64
+      - name: Install Robot Framework and FlaUI
+        run: python -m pip install -r requirements-windows.txt
+      - name: Download and verify Notepad++ 8.9.9.1 portable x64
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'notepadpp.zip'
+          $app = Join-Path $env:RUNNER_TEMP 'notepadpp'
+          $url = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
+          if ($hash -ne 'cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779') {
+            throw 'Notepad++ archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $app
+          "NOTEPADPP_EXE=$(Join-Path $app 'notepad++.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Test the Windows desktop with FlaUI
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $suite = Resolve-Path 'examples/notepadpp.robot'
+          $listener = Resolve-Path '../.github/scripts/RobotAnnotations.py'
+          $report = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'notepadpp-report')
+          # FlaUI's helper process can fall back to the working directory for screenshots.
+          Set-Location -LiteralPath $report.FullName
+          python -m robot --console quiet --listener $listener.Path --exitonerror --outputdir . $suite.Path
+      - name: Show the Robot result and check saved artifacts
+        if: always()
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          folder = Path(os.environ["RUNNER_TEMP"]) / "notepadpp-report"
+          if not (folder / "output.xml").exists():
+              raise SystemExit("Robot did not produce output.xml")
+          root = ElementTree.parse(folder / "output.xml")
+          error = root.find("./errors/msg[@level='ERROR']")
+          if error is not None:
+              detail = (error.text or "Robot Framework error")[:2000]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Robot Framework::{detail}")
+              raise SystemExit(1)
+          tests = root.findall(".//test")
+          if not tests:
+              raise SystemExit("Robot did not produce any test results")
+          if len(root.findall(".//test/status[@status='PASS']")) != len(tests):
+              raise SystemExit(1)
+          files = list(folder.glob("autotest-*.txt"))
+          if len(files) != 1 or files[0].read_text(encoding="utf-8-sig") != "hello from autotest":
+              raise SystemExit("Unexpected file content")
+          if not any(p.stat().st_size for p in folder.rglob("*.jpg")):
+              raise SystemExit("No FlaUI screenshot found")
+          print("::notice title=Notepad++::Verified saved text and screenshot.")
+      - name: Save Robot Framework report, screenshot and text file
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notepadpp-report
+          path: ${{ runner.temp }}/notepadpp-report
+          retention-days: 7
+          if-no-files-found: warn
