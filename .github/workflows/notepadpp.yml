@@ -42,7 +42,38 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $app
           "NOTEPADPP_EXE=$(Join-Path $app 'notepad++.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Test the Windows desktop with FlaUI
-        run: python -m robot --outputdir "${{ runner.temp }}/notepadpp-report" examples/notepadpp.robot
+        run: |
+          $suite = Resolve-Path 'examples/notepadpp.robot'
+          $report = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'notepadpp-report')
+          # FlaUI's helper process can fall back to the working directory for screenshots.
+          Set-Location -LiteralPath $report.FullName
+          python -m robot --exitonerror --outputdir . $suite.Path
+      - name: Show the Robot result and check saved artifacts
+        if: always()
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          folder = Path(os.environ["RUNNER_TEMP"]) / "notepadpp-report"
+          if not (folder / "output.xml").exists():
+              raise SystemExit("Robot did not produce output.xml")
+          root = ElementTree.parse(folder / "output.xml")
+          error = root.find("./errors/msg[@level='ERROR']")
+          status = root.find("./suite/test/status")
+          if error is not None or status is None or status.get("status") != "PASS":
+              failure = error if error is not None else status
+              message = failure.text if failure is not None else None
+              detail = (message or "No test result").replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Robot Framework::{detail[:2000]}")
+              raise SystemExit(1)
+          files = list(folder.glob("autotest-*.txt"))
+          if len(files) != 1 or files[0].read_text(encoding="utf-8-sig") != "hello from autotest":
+              raise SystemExit("Unexpected file content")
+          if not any(p.stat().st_size for p in folder.rglob("*.jpg")):
+              raise SystemExit("No FlaUI screenshot found")
+          print("::notice title=Notepad++::Verified saved text and screenshot.")
       - name: Save Robot Framework report, screenshot and text file
         if: always()
         uses: actions/upload-artifact@v4

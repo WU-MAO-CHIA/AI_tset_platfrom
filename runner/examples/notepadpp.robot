@@ -1,6 +1,7 @@
 *** Settings ***
 Documentation     使用獨立的 Notepad++ 視窗編輯測試檔，再從磁碟確認儲存內容。
-Library           FlaUILibrary    uia=UIA3    screenshot_on_failure=True    screenshot_dir=${OUTPUT DIR}
+# FlaUI 6 只接受相對截圖路徑。省略 screenshot_dir 會使用 Robot 的輸出目錄。
+Library           FlaUILibrary    uia=UIA3    screenshot_on_failure=True
 Library           OperatingSystem
 Test Timeout      60 seconds
 
