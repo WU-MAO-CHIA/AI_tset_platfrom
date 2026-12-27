@@ -14,7 +14,7 @@
   "dependencies": {
     "@monaco-editor/loader": "^1.4.0",
     "@vueuse/core": "^11.2.0",
-    "axios": "^1.7.7",
+    "axios": "^1.22.0",
     "element-plus": "^2.14.7",
     "monaco-editor": "^0.50.0",
     "pinia": "^2.2.4",
