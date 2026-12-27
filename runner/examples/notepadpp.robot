@@ -25,8 +25,6 @@ Notepad++ Edits And Saves Text
         Press Key    s'CTRL+S'
         Wait Until Keyword Succeeds    5s    200ms    Verify Saved Text    ${path}
         Take Screenshot    ${WINDOW}
-        ${saved}=    Get File    ${path}    encoding=UTF-8-SIG
-        Should Be Equal    ${saved}    intentional-mismatch
     FINALLY
         Close Application    ${pid}
     END
