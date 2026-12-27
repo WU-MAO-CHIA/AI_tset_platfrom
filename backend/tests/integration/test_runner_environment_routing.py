@@ -2,8 +2,6 @@
 
 import importlib.util
 import os
-import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -12,6 +10,7 @@ from sqlalchemy import select
 
 from src.core.config import get_settings
 from src.core.secret_box import encrypt_secret
+from src.execution.events import fetch_events_after
 from src.execution.worker import run_execution
 from src.main import app
 from src.models.case_result import CaseResult
@@ -30,7 +29,7 @@ AGENT_PATH = Path(__file__).resolve().parents[3] / "runner" / "agent.py"
 PASS = "*** Test Cases ***\nT\n    Log    hi\n"
 
 
-def _start_agent(token: str):
+def _start_agent(token: str, start_runner_server):
     spec = importlib.util.spec_from_file_location(f"runner_agent_{token[:4]}", AGENT_PATH)
     agent = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(agent)
@@ -46,22 +45,24 @@ def _start_agent(token: str):
     agent.build_argv = lambda spec: build_argv(spec, windows=False) if spec.get("tool") == "pabot" else build_argv(spec)
     agent.Handler.token = token
     agent.Handler.run_as = ""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, f"http://127.0.0.1:{server.server_address[1]}", calls
+    return start_runner_server(agent.Handler), calls
 
 
 @pytest.fixture
-def runners(monkeypatch):
-    builtin_server, builtin_url, builtin_calls = _start_agent("a" * 40)
-    other_server, other_url, other_calls = _start_agent("b" * 40)
+def isolated_db_url(tmp_path):
+    # 各環境會並行寫入案例結果和進度事件，不能共用記憶體 SQLite 的單一連線。
+    return f"sqlite+aiosqlite:///{tmp_path / 'routing.db'}"
+
+
+@pytest.fixture
+def runners(monkeypatch, start_runner_server):
+    builtin_url, builtin_calls = _start_agent("a" * 40, start_runner_server)
+    other_url, other_calls = _start_agent("b" * 40, start_runner_server)
     settings = get_settings()
     monkeypatch.setattr(settings, "execution_runner", "remote")
     monkeypatch.setattr(settings, "runner_url", builtin_url)
     monkeypatch.setattr(settings, "runner_token", "a" * 40)
-    yield {"other_url": other_url, "builtin_calls": builtin_calls, "other_calls": other_calls}
-    builtin_server.shutdown()
-    other_server.shutdown()
+    return {"other_url": other_url, "builtin_calls": builtin_calls, "other_calls": other_calls}
 
 
 async def _setup(maker, other_url, enabled=True):
@@ -107,6 +108,11 @@ async def test_cases_run_on_their_default_environment(isolated_app, runners):
     assert [r.runner_environment_name for r in rows] == ["預設容器", "另一台", "預設容器"]
     assert len(runners["builtin_calls"]) == 2 and len(runners["other_calls"]) == 1
     assert (record.status, record.passed_count, record.total_count) == ("completed", 3, 3)
+    async with isolated_app() as session:
+        events = await fetch_events_after(session, execution_id, 0)
+    completed = [e.payload["case_id"] for e in events if e.event == "case_completed"]
+    assert sorted(completed) == sorted(case_ids)
+    assert events[-1].event == "execution_completed"
 
 
 async def test_override_sends_all_linux_cases_to_one_environment(isolated_app, runners):

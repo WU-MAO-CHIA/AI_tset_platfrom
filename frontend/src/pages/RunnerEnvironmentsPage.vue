@@ -210,8 +210,8 @@ async function onSave() {
   formError.value = ''
   try {
     if (editingId.value) {
-      const { kind: _kind, ...changes } = form
-      replace(await updateEnvironment(editingId.value, changes))
+      const { name, url, token, enabled } = form
+      replace(await updateEnvironment(editingId.value, { name, url, token, enabled }))
     } else {
       replace(await createEnvironment({ ...form }))
     }

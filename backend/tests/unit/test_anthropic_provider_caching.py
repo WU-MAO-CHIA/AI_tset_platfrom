@@ -1,4 +1,4 @@
-"""Unit tests：AnthropicProvider 的 prompt caching。
+"""Unit tests：AnthropicProvider 的回應解析與 prompt caching。
 
 多輪對話用兩個快取點：system 固定開頭的結尾（明確標記）與對話尾端（request 層級自動快取）。
 固定開頭之後每次可能不同的內容不得落在快取點之前，否則每次都付寫入費卻讀不到。
@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from anthropic.types import RedactedThinkingBlock, TextBlock, ThinkingBlock
 
 from src.core.llm_provider import AnthropicProvider
 from src.services.ai_service import _CHAT_SYSTEM_PROMPT, AIService
@@ -18,7 +19,8 @@ EPHEMERAL = {"type": "ephemeral"}
 @pytest.fixture
 def client():
     message = SimpleNamespace(
-        content=[SimpleNamespace(text="ok")],
+        content=[TextBlock(type="text", text="ok")],
+        stop_reason="end_turn",
         usage=SimpleNamespace(input_tokens=12, cache_creation_input_tokens=0,
                               cache_read_input_tokens=1500, output_tokens=5),
     )
@@ -36,6 +38,46 @@ def provider(client):
 
 def _sent(client) -> dict:
     return client.messages.create.call_args.kwargs
+
+
+class TestAnthropicResponse:
+    async def test_chat_extracts_message_and_rf_across_text_blocks(self, provider, client):
+        code = "*** Test Cases ***\nExample\n    Log    ok"
+        client.messages.create.return_value.content = [
+            ThinkingBlock(type="thinking", thinking="hidden", signature="sig"),
+            TextBlock(type="text", text="---MESSAGE---\n完成\n"),
+            RedactedThinkingBlock(type="redacted_thinking", data="hidden"),
+            TextBlock(type="text", text=f"---RF_CODE---\n{code}\n---END---"),
+        ]
+        result = await AIService(provider=provider).chat_and_generate_rf(
+            messages=[], user_message="產生測試", llm_model=provider.model,
+        )
+        assert result == {"assistant_message": "完成", "rf_code": code}
+
+    async def test_single_prompt_and_vision_skip_thinking(self, provider, client):
+        client.messages.create.return_value.content = [
+            ThinkingBlock(type="thinking", thinking="hidden", signature="sig"),
+            TextBlock(type="text", text="ok"),
+        ]
+        assert await provider.complete("hi") == "ok"
+        assert await provider.complete_with_vision("hi", []) == "ok"
+
+    @pytest.mark.parametrize("content", [[], [RedactedThinkingBlock(type="redacted_thinking", data="hidden")]])
+    async def test_missing_text_gives_clear_error(self, provider, client, content):
+        client.messages.create.return_value.content = content
+        with pytest.raises(RuntimeError, match="未回傳文字"):
+            await provider.complete("hi")
+
+    async def test_chat_explains_exhausted_token_budget(self, provider, client):
+        message = client.messages.create.return_value
+        message.stop_reason = "max_tokens"
+        message.content = [ThinkingBlock(type="thinking", thinking="hidden", signature="sig")]
+        result = await AIService(provider=provider).chat_and_generate_rf(
+            messages=[], user_message="產生測試", llm_model=provider.model,
+        )
+        assert "輸出上限" in result["assistant_message"]
+        assert "hidden" not in result["assistant_message"]
+        assert result["rf_code"] == ""
 
 
 class TestConversationCaching:

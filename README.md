@@ -58,12 +58,13 @@ Copy-Item backend\.env.example backend\.env   # 已經有 .env 就略過
 | `APP_ENV` | `dev` 或 `prod`；`prod` 會拒絕以預設的 `JWT_SECRET_KEY`、`ADMIN_PASSWORD` 啟動 |
 | `OLLAMA_BASE_URL` | （選用）使用主機上的 Ollama 時填 `http://host.docker.internal:11434` |
 
-`DATABASE_URL`、`MEDIA_ROOT`、`ROBOT_SCRIPTS_DIR` 由 `docker-compose.yml` 固定為容器內的路徑，`.env` 裡的值不會影響容器。
+Compose 的後端使用內部的 PostgreSQL 服務，並將附件和報告存到容器的資料 volume。`backend/.env` 裡的 `DATABASE_URL` 用於本機開發。
 
-另外在**專案根目錄**的 `.env`（docker compose 讀的，和 `backend/.env` 不同）產生 `RUNNER_TOKEN`，後端用它把測試交給 runner 容器：
+在**專案根目錄**的 `.env` 設定 `RUNNER_TOKEN` 和 `POSTGRES_PASSWORD`。首次設定時可執行下列指令，已設定的值請沿用：
 
 ```powershell
 Add-Content .env "RUNNER_TOKEN=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))"
+Add-Content .env "POSTGRES_PASSWORD=$([guid]::NewGuid().ToString('N'))$([guid]::NewGuid().ToString('N'))"
 ```
 
 測試腳本在獨立的 `runner` 容器執行，那裡沒有後端的金鑰與資料庫；本機直接開發（不用 Docker）時則由後端自己執行。
@@ -74,7 +75,7 @@ Add-Content .env "RUNNER_TOKEN=$([guid]::NewGuid().ToString('N'))$([guid]::NewGu
 docker compose up -d --build
 ```
 
-第一次建置需要下載瀏覽器，約需數分鐘。完成後確認狀態，`backend` 應顯示 `healthy`（`frontend` 會等 `backend` 就緒才啟動）：
+第一次建置需要下載瀏覽器，約需數分鐘。PostgreSQL 就緒後，後端會套用遷移並建立初始管理員。用下列指令確認 `postgres` 和 `backend` 都顯示 `healthy`：
 
 ```powershell
 docker compose ps
@@ -106,20 +107,24 @@ $env:FRONTEND_PORT = "9090"; docker compose up -d
 |------|------|
 | `frontend` | nginx 提供前端網頁，並把 `/api` 轉給後端；對外 port 預設 8080 |
 | `backend` | FastAPI，不對外開放 port。每次啟動會自動套用資料庫 migration，並在帳號不存在時建立初始 admin；執行佇列與排程器也在這裡執行 |
+| `postgres` | PostgreSQL 17，透過獨立的 Compose 網路供後端連線 |
 | `runner` | Robot Framework + Playwright，負責實際執行測試。只拿到 `RUNNER_TOKEN`，沒有 `backend/.env`、不掛資料 volume，並限制記憶體、CPU 與權限 |
 
 資料存放在 Docker volume，`docker compose down` 不會刪除：
 
-- `backend-data`：資料庫、附件、執行報告
+- `postgres-data`：PostgreSQL 資料庫
+- `backend-data`：附件、執行報告
 - `robot-scripts`：產生的 .robot 腳本
 
 容器的資料與本機開發的 `backend/data/` 是分開的，第一次啟動會是全新的資料庫。
+
+從舊版 Compose 升級時，原 SQLite 檔案留在 `backend-data`。既有紀錄需要另外匯入 PostgreSQL。初始化後若要更換 `POSTGRES_PASSWORD`，先變更 PostgreSQL 帳號密碼，再更新根目錄的 `.env` 並重建後端容器。
 
 ### 注意事項
 
 - **使用 `APP_ENV=prod` 時**：登入 cookie 會帶 `Secure`。若用 `http://` 從 localhost 以外的位址連線，測試執行的即時進度無法顯示，需改用 HTTPS。
 - **容器內的 `localhost` 指的是容器本身**，不是你的電腦；要連主機上的服務請用 `host.docker.internal`。
-- **後端只能執行一個實例**：佇列存在資料庫裡，但取出執行的 worker 與排程器在後端程序內，SQLite 也只適合單一實例，請勿水平擴充 `backend` 服務。
+- **後端只能執行一個實例**：執行 worker、排程器與頁面探索工作階段由後端程序管理。
 
 ### 部署到雲端主機
 

@@ -35,6 +35,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'FileImporter' })
+
 import { ref } from 'vue'
 import { caseApi } from '../../services/caseApi'
 

@@ -1,7 +1,9 @@
 """執行復原與過期試跑清理。"""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import select, text
@@ -86,6 +88,39 @@ async def test_startup_hook_uses_session_factory(maker, monkeypatch):
     monkeypatch.setattr(core_db, "AsyncSessionLocal", maker)
     await main_module._recover_executions()
     assert (await _statuses(maker))["run-1"] == "interrupted"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_lifespan_manages_background_services(isolated_app, monkeypatch, enabled):
+    from src.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "schedule_enabled", enabled)
+    monkeypatch.setattr(settings, "runner_health_check_enabled", enabled)
+    worker, scheduler, monitor = (Mock(stop=AsyncMock()) for _ in range(3))
+    monkeypatch.setattr("src.execution.worker.get_worker", lambda: worker)
+    monkeypatch.setattr("src.scheduling.runner.get_schedule_runner", lambda: scheduler)
+    monkeypatch.setattr("src.services.runner_environment_service.get_health_monitor", lambda: monitor)
+    monkeypatch.setattr("src.services.notification_service.webhook_enabled", lambda: enabled)
+    tasks = []
+
+    async def background_loop():
+        tasks.append(asyncio.current_task())
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main_module, "_cleanup_execution_artifacts", background_loop)
+    monkeypatch.setattr("src.services.notification_service.notification_loop", background_loop)
+    app = main_module.app
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0)  # 讓剛建立的背景工作進入等待狀態
+        worker.start.assert_called_once()
+        assert scheduler.start.called == monitor.start.called == enabled
+        assert len(tasks) == (2 if enabled else 1)
+
+    worker.stop.assert_awaited_once()
+    assert scheduler.stop.await_count == monitor.stop.await_count == int(enabled)
+    assert all(task.cancelled() for task in tasks)
 
 
 async def test_startup_hook_swallows_errors(monkeypatch):

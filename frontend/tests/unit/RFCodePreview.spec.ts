@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import RFCodePreview from '../../src/components/RFCodePreview/index.vue'
+import RFCodeEditor from '../../src/components/RFCodeEditor/index.vue'
 import * as caseApiModule from '../../src/services/caseApi'
 
 vi.mock('../../src/services/caseApi', () => ({
@@ -38,7 +39,7 @@ describe('RFCodePreview', () => {
     })
   })
 
-  it('displays rf code in pre element after successful translation', async () => {
+  it('displays translated code in the read-only Robot Framework editor', async () => {
     vi.mocked(caseApiModule.caseApi.previewRfCode).mockResolvedValue({
       data: { rf_code: '*** Test Cases ***\nExample\n    Log  hello' },
     } as any)
@@ -50,7 +51,9 @@ describe('RFCodePreview', () => {
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.find('pre').text()).toContain('*** Test Cases ***')
+    const editor = wrapper.getComponent(RFCodeEditor)
+    expect(editor.props('modelValue')).toContain('*** Test Cases ***')
+    expect(editor.props('readOnly')).toBe(true)
   })
 
   it('shows error message on translation failure without clearing mainSteps', async () => {

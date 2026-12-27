@@ -30,6 +30,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'MediaUploader' })
+
 import { ref, watch, onMounted } from 'vue'
 import { caseApi } from '../../services/caseApi'
 

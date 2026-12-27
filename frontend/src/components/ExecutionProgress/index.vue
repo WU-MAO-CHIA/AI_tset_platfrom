@@ -44,6 +44,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ExecutionProgress' })
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useAuthStore } from '../../stores/authStore'
 import { useExecutionStore } from '../../stores/executionStore'
@@ -105,7 +107,7 @@ onMounted(() => {
     if (isTerminalEvent(data) && event.event !== 'execution_error') {
       emit('completed')
     }
-  })
+  }, true)
 })
 
 onUnmounted(() => {

@@ -36,7 +36,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, defineEmits } from 'vue'
+defineOptions({ name: 'RFCodeUpload' })
+
+import { ref } from 'vue'
 import { decodeFileContent, getFileValidationError } from '../../utils/rfUpload'
 
 defineProps<{

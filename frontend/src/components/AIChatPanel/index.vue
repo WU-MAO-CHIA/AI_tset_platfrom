@@ -72,6 +72,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'AIChatPanel' })
+
 import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
 import { caseApi } from '../../services/caseApi'
 import { isTerminalEvent, streamExecution } from '../../services/executionApi'
@@ -105,13 +107,11 @@ const contextMode = ref<'full' | 'summary' | 'none'>('full')
 /** Check if case has RF code available */
 const hasRfCode = ref(false)
 
-const contextModeLabel = computed(() => {
-  switch (contextMode.value) {
-    case 'full': return '完整模式'
-    case 'summary': return '摘要模式'
-    case 'none': return '無上下文'
-  }
-})
+const contextModeLabel = computed(() => ({
+  full: '完整模式',
+  summary: '摘要模式',
+  none: '無上下文',
+})[contextMode.value])
 
 let evtSource: EventSource | null = null
 

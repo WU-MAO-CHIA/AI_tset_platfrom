@@ -1,12 +1,14 @@
 """共用 fixture：隔離的 app 執行環境。
 
-`isolated_app` 讓測試改用 in-memory DB（已 seed admin/admin）、檔案寫入導向
+`isolated_app` 預設使用 in-memory DB（已 seed admin/admin）、檔案寫入導向
 tmp_path，且不啟動 robot 子程序、不呼叫真的 LLM——不會碰到 data/autotest.db。
 contract 測試一律套用（tests/contract/conftest.py）；其他測試需要時明確引用。
 """
+import threading
+from http.server import ThreadingHTTPServer
+
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import src.api.auth as auth_api
 import src.api.cases as cases_api
@@ -44,10 +46,31 @@ async def _skip_background_run(*args, **kwargs) -> None:
 
 
 @pytest.fixture
-async def isolated_app(monkeypatch, tmp_path):
-    engine = create_async_engine(
-        "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+def start_runner_server(request):
+    """為每個測試啟動本機 Runner，結束時依序停止服務、等待執行緒並關閉 socket。"""
+    def start(handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        # pytest 以註冊的反向順序執行清理，後續設定失敗時也會釋放資源。
+        request.addfinalizer(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        request.addfinalizer(thread.join)
+        request.addfinalizer(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    return start
+
+
+@pytest.fixture
+def isolated_db_url():
+    """需要並行交易的測試可覆寫此 fixture，指定 tmp_path 下的 SQLite 檔案。"""
+    return "sqlite+aiosqlite://"
+
+
+@pytest.fixture
+async def isolated_app(monkeypatch, tmp_path, isolated_db_url):
+    # aiosqlite 依 URL 選擇連線池：記憶體共用單一連線，檔案可使用多條連線。
+    engine = create_async_engine(isolated_db_url)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     maker = async_sessionmaker(engine, expire_on_commit=False)
@@ -65,7 +88,7 @@ async def isolated_app(monkeypatch, tmp_path):
                 raise
 
     app.dependency_overrides[core_db.get_db] = override_get_db
-    # 直接使用 session factory 的程式（背景執行、SSE 輪詢）也導向 in-memory DB
+    # 直接使用 session factory 的程式（背景執行、SSE 輪詢）也導向同一個測試 DB
     for module in (core_db, execution_service, executions_api):
         monkeypatch.setattr(module, "AsyncSessionLocal", maker)
 

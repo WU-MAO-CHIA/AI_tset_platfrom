@@ -4,7 +4,9 @@
 重新整理頁面或後端重啟後，進度可以從 DB 補齊。
 """
 
+import asyncio
 import logging
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,19 @@ import src.core.database as core_db
 from src.models.execution_event import ExecutionEvent
 
 logger = logging.getLogger(__name__)
+
+# 單一 worker 內同一執行的 SSE 連線共用一次性通知。斷線後不保留訂閱。
+_signals: WeakValueDictionary[str, asyncio.Event] = WeakValueDictionary()
+
+
+def next_event_signal(execution_id: str) -> asyncio.Event:
+    return _signals.setdefault(execution_id, asyncio.Event())
+
+
+def notify_streams(execution_id: str) -> None:
+    signal = _signals.pop(execution_id, None)
+    if signal is not None:
+        signal.set()
 
 
 class EventSink:
@@ -30,6 +45,7 @@ class EventSink:
                     payload=payload,
                 ))
                 await session.commit()
+                notify_streams(self.execution_id)
         except Exception:
             # 進度事件寫入失敗不應中斷測試執行；最終狀態仍由 execution_records 決定
             logger.exception("Failed to write execution event for %s", self.execution_id)

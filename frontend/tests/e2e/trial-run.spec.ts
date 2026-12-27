@@ -1,354 +1,151 @@
-/**
- * T259: E2E test for trial-run feature (Phase 27)
- *
- * Tests the complete trial-run workflow:
- * 1. Open case detail page Tab 2 (測試步驟)
- * 2. Input RF code or generate via AI Chat
- * 3. Verify trial-run button enabled/disabled states
- * 4. Trigger trial-run and verify result message in Chat
- * 5. Verify AI analysis for failures
- * 6. Verify message persistence after page refresh
- */
-
-import { test, expect, Page } from '@playwright/test'
-
-const TEST_CASE_ID = 'e2e-trial-run-test'
-const TEST_URL = '/cases'
-
-test.describe('Trial-Run Feature (Phase 27)', () => {
-  let page: Page
-  let caseId: string
-
-  test.beforeAll(async ({ browser }) => {
-    // Setup: Create a test case via API for consistent testing
-    // (In real scenario, would use backend API to create case)
-    page = await browser.newPage()
-  })
-
-  test.afterAll(async () => {
-    await page?.close()
-  })
-
-  test('T259-1: Open case detail page and navigate to Tab 2', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    // Wait for page to load
-    await page.waitForSelector('text=測試案例', { timeout: 5000 }).catch(() => null)
-
-    // Click first case in list or create one
-    const caseListItem = await page.locator('a:has-text("E2E")').first()
-    if (await caseListItem.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await caseListItem.click()
-    } else {
-      // If no test case, try creating or skip
-      test.skip()
-    }
-
-    // Navigate to Tab 2 (測試步驟)
-    const tab2Button = page.locator('button, [role="tab"]', { hasText: '測試步驟' })
-    await tab2Button.click({ timeout: 5000 })
-
-    // Verify Tab 2 is active and contains Chat + RF Preview
-    await expect(page.locator('text=Chat|AI Chat')).toBeVisible({ timeout: 5000 })
-    await expect(page.locator('text=Robot Framework|RF')).toBeVisible({ timeout: 5000 })
-  })
-
-  test('T259-2: Trial-run button enabled when RF code present', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    // Find a case with RF code already set
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Wait for RF code preview area to load
-    const rfPreview = page.locator('.rf-preview, [class*="code"]').first()
-    await rfPreview.waitFor({ state: 'visible', timeout: 5000 })
-
-    // Verify trial-run button exists and is enabled when RF code visible
-    const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-
-    // Check if button exists
-    if (await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      // If visible, it should be enabled when RF code is present
-      const isDisabled = await trialRunBtn.isDisabled()
-      // Only verify enabled if there's RF code showing
-      const rfCodeVisible = await rfPreview.locator('code').isVisible({ timeout: 1000 }).catch(() => false)
-
-      if (rfCodeVisible) {
-        expect(isDisabled).toBe(false)
-      }
-    }
-  })
-
-  test('T259-3: Trial-run button disabled when RF code empty', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Wait for RF preview area
-    const rfPreview = page.locator('.rf-preview, [class*="code"]').first()
-    await rfPreview.waitFor({ state: 'visible', timeout: 5000 })
-
-    // Find the code input/display area
-    const codeBlock = rfPreview.locator('code, pre')
-
-    // Check if code is empty
-    const codeText = await codeBlock.textContent().catch(() => '')
-
-    if (!codeText || codeText.trim().length === 0) {
-      // Code is empty - verify button is disabled
-      const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-
-      if (await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        expect(await trialRunBtn.isDisabled()).toBe(true)
-
-        // Verify hover tooltip
-        await trialRunBtn.hover()
-        const tooltip = page.locator('[title*="RF程式碼為空"]')
-        await expect(tooltip).toBeVisible({ timeout: 2000 }).catch(() => {
-          // Tooltip may not be in title, try aria-label
-        })
-      }
-    }
-  })
-
-  test('T259-4: Input RF code in chat and verify button state', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Find AI Chat textarea and input simple RF code
-    const chatTextarea = page.locator('textarea[placeholder*="描述"]')
-    if (await chatTextarea.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await chatTextarea.fill('Generate RF code to log a message')
-      await chatTextarea.press('Control+Enter')
-
-      // Wait for AI response
-      await page.waitForTimeout(2000)
-
-      // Verify RF code area updates with generated code
-      const rfPreview = page.locator('.rf-preview, [class*="code"]').first()
-      await rfPreview.waitFor({ state: 'visible', timeout: 10000 })
-
-      const codeBlock = rfPreview.locator('code, pre')
-      const codeText = await codeBlock.textContent().catch(() => '')
-
-      // Should have some RF code
-      if (codeText && codeText.trim().length > 0) {
-        // Trial-run button should be enabled
-        const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-        if (await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-          expect(await trialRunBtn.isDisabled()).toBe(false)
-        }
-      }
-    }
-  })
-
-  test('T259-5: Click trial-run button and verify result appears in chat', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Verify RF code exists
-    const rfPreview = page.locator('.rf-preview, [class*="code"]').first()
-    const codeBlock = rfPreview.locator('code, pre')
-    const codeText = await codeBlock.textContent().catch(() => '')
-
-    if (!codeText || codeText.trim().length === 0) {
-      test.skip()
-    }
-
-    // Find and click trial-run button
-    const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-    if (!(await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await trialRunBtn.click()
-
-    // Wait for loading indicator
-    const loading = page.locator('text=試跑中|loading', { timeout: 3000 }).catch(() => null)
-
-    // Wait for result message in Chat
-    const chatMessages = page.locator('[class*="chat"], [class*="message"]')
-
-    // Look for trial run result indicator (status badge or elapsed time)
-    const resultMessage = page.locator(
-      'text=/通過|失敗|PASS|FAIL|執行時間/i'
-    )
-
-    await resultMessage.waitFor({ state: 'visible', timeout: 30000 })
-
-    // Verify result contains expected elements
-    await expect(resultMessage).toBeVisible()
-  })
-
-  test('T259-6: Verify result message persistent after refresh', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Get current chat message count
-    const chatMessages = page.locator('[class*="chat"], [class*="message"]')
-    const messageCountBefore = await chatMessages.count()
-
-    // Refresh page
-    await page.reload()
-
-    // Navigate back to Tab 2
-    await tab2.click({ timeout: 5000 })
-
-    // Wait for chat to reload
-    await chatMessages.first().waitFor({ state: 'visible', timeout: 5000 })
-
-    // Verify messages still present (persistence)
-    const messageCountAfter = await chatMessages.count()
-
-    // Should have similar or more messages (at minimum, previous messages should be there)
-    expect(messageCountAfter).toBeGreaterThanOrEqual(messageCountBefore - 1)
-  })
-
-  test('T259-7: AI analysis suggestion appears after failed trial-run', async ({ page }) => {
-    await page.goto(TEST_URL)
-
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
-
-    await firstCase.click()
-
-    // Navigate to Tab 2
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
-
-    // Input RF code that would fail
-    const chatTextarea = page.locator('textarea[placeholder*="描述"]')
-    if (await chatTextarea.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await chatTextarea.fill('Generate RF code to click non-existent element')
-      await chatTextarea.press('Control+Enter')
-
-      // Wait for response
-      await page.waitForTimeout(2000)
-    }
-
-    // Find and click trial-run button
-    const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-    if (await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await trialRunBtn.click()
-
-      // Wait for trial-run result (failure)
-      const failMessage = page.locator('text=/失敗|FAIL|Element not found/i')
-      await failMessage.waitFor({ state: 'visible', timeout: 30000 }).catch(() => null)
-
-      // Wait for AI analysis message (may take 5-10s for LLM call)
-      const aiAnalysis = page.locator('text=/建議|suggestion|修正|fix|Try/i')
-
-      // AI analysis is optional if LLM is slow, so don't fail if not visible
-      await aiAnalysis.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {
-        console.log('AI analysis not visible within timeout (expected if LLM is slow)')
+import { test, expect, type Page } from '@playwright/test'
+import type { ChatMessage } from '../../src/services/caseApi'
+
+const casePath = '/cases/e2e-trial-run'
+const script = '*** Test Cases ***\nSmoke\n    Log    Hello'
+const suggestion = '建議檢查按鈕的定位器'
+
+test.afterEach(async ({ page }) => {
+  const issues = (await page.consoleMessages())
+    .filter(message => ['error', 'warning'].includes(message.type()))
+    .map(message => message.text())
+  expect(await page.pageErrors()).toEqual([])
+  expect(issues).toEqual([])
+})
+
+// 每個瀏覽器情境獨立模擬 API，重整時保留同一份歷史，不寫入開發資料庫或呼叫外部 AI。
+async function openCase(page: Page, { empty = false, fail = false } = {}) {
+  const messages: ChatMessage[] = []
+  const user = { username: 'e2e', role: 'editor' }
+  await page.addInitScript(({ username, role }) => {
+    localStorage.setItem('access_token', 'test-session')
+    localStorage.setItem('username', username)
+    localStorage.setItem('user_role', role)
+  }, user)
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }))
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.slice('/api/v1'.length)
+    const json = (data: unknown) => route.fulfill({ json: data })
+    switch (path) {
+      case '/auth/me': return json(user)
+      case '/checklists': return json({ items: [], total: 0, page: 1, page_size: 20 })
+      case casePath: return json({
+        id: 'e2e-trial-run', case_number: 'E2E-001', name: '試跑案例', main_steps: '輸出訊息',
+        tags: [], version: 1, test_data: [], runner_environment_id: 'builtin-linux',
       })
+      case '/runner-environments':
+        return json({ items: [{ id: 'builtin-linux', name: '預設容器', kind: 'linux', enabled: true, status: 'online' }] })
+      case '/cases/categories':
+      case '/db-connections':
+      case casePath + '/attachments': return json({ items: [] })
+      case casePath + '/db-test-data': return json(null)
+      case casePath + '/robot-script': return json({ rf_code: empty ? '' : script })
+      case casePath + '/chat-history': return json({ messages })
+      case casePath + '/chat': {
+        const { message } = request.postDataJSON()
+        const reply = '已產生測試腳本'
+        messages.push(
+          { role: 'user', content: message, created_at: new Date().toISOString() },
+          { role: 'assistant', content: reply, created_at: new Date().toISOString() },
+        )
+        return json({ assistant_message: reply, rf_code: script })
+      }
+      case casePath + '/trial-run':
+        if (request.method() !== 'POST' || request.postDataJSON().rf_code !== script) {
+          return route.fulfill({ status: 422 })
+        }
+        return json({ execution_id: 'run-1', stream_url: '/api/v1/executions/run-1/stream' })
+      case '/executions/run-1/stream': {
+        const result = {
+          execution_id: 'run-1', status: fail ? 'failed' : 'passed', elapsed_ms: 1250,
+          error_message: fail ? '找不到按鈕' : '',
+        }
+        messages.push({
+          role: 'system', type: 'trial_run_result', content: JSON.stringify(result), created_at: new Date().toISOString(),
+        })
+        if (fail) messages.push({ role: 'assistant', content: suggestion, created_at: new Date().toISOString() })
+        return route.fulfill({ contentType: 'text/event-stream', body: 'data: {"event":"execution_completed"}\n\n' })
+      }
+      default: throw new Error('未預期的 API 請求 ' + path)
     }
   })
+  await page.goto(casePath)
+  await editSteps(page)
+}
 
-  test('T259-8: Complete workflow - chat to trial-run to result', async ({ page }) => {
-    await page.goto(TEST_URL)
+async function editSteps(page: Page) {
+  await page.getByRole('button', { name: '編輯', exact: true }).click()
+  await page.getByRole('button', { name: '測試步驟' }).click()
+}
 
-    // Create or open a test case
-    const firstCase = page.locator('[data-testid="case-item"]').first()
-    if (!(await firstCase.isVisible({ timeout: 3000 }).catch(() => false))) {
-      test.skip()
-    }
+async function generateScript(page: Page) {
+  const input = page.getByPlaceholder('描述你想測試的功能...')
+  await input.fill('輸出 Hello')
+  await input.press('Control+Enter')
+  await expect(page.getByText('已產生測試腳本')).toBeVisible()
+  await expect(page.locator('.rf-preview .view-lines')).toContainText('Hello')
+}
 
-    await firstCase.click()
+test('T259-1 編輯測試步驟顯示對話與程式碼預覽', async ({ page }) => {
+  await openCase(page)
+  await expect(page.locator('.ai-chat-panel textarea')).toBeVisible()
+  const preview = page.locator('.right-col .rf-preview')
+  await expect(preview.getByText('Robot Framework 程式碼預覽')).toBeVisible()
+  await expect(preview.locator('.view-lines')).toContainText('Smoke')
+})
 
-    // Navigate to Tab 2 (測試步驟)
-    const tab2 = page.locator('button[role="tab"]', { hasText: '測試步驟' })
-    await tab2.click({ timeout: 5000 })
+test('T259-2 有已儲存的腳本時可試跑', async ({ page }) => {
+  await openCase(page)
+  await expect(page.getByTestId('rf-trial-run-btn')).toBeEnabled()
+})
 
-    // 1. Chat with AI to generate RF code
-    const chatInput = page.locator('textarea[placeholder*="描述"]')
-    if (await chatInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await chatInput.fill('Write RF code to log "Test" and take no action')
-      await page.keyboard.press('Control+Enter')
+test('T259-3 沒有腳本時停用試跑並提示原因', async ({ page }) => {
+  await openCase(page, { empty: true })
+  const button = page.getByTestId('rf-trial-run-btn')
+  await expect(button).toBeDisabled()
+  await expect(button).toHaveAttribute('title', /RF 程式碼為空/)
+})
 
-      // Wait for AI response
-      await page.waitForTimeout(2000)
-    }
+test('T259-4 對話產生程式碼後可試跑', async ({ page }) => {
+  await openCase(page, { empty: true })
+  await generateScript(page)
+  await expect(page.getByTestId('rf-trial-run-btn')).toBeEnabled()
+})
 
-    // 2. Verify RF code appears on right side
-    const rfPreview = page.locator('.rf-preview, [class*="code"]').first()
-    await rfPreview.waitFor({ state: 'visible', timeout: 10000 })
+test('T259-5 試跑完成後顯示結果、時間與報告連結', async ({ page }) => {
+  await openCase(page)
+  await page.getByTestId('rf-trial-run-btn').click()
+  const result = page.locator('.trial-result')
+  await expect(result).toContainText('通過')
+  await expect(result).toContainText('1.25s')
+  await expect(result.getByRole('link')).toHaveAttribute('href', '/executions/run-1')
+})
 
-    // 3. Click trial-run button
-    const trialRunBtn = page.locator('button:has-text("立即試跑"), [data-testid="rf-trial-run-btn"]')
-    if (await trialRunBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await trialRunBtn.click()
+test('T259-6 重新整理後能讀取試跑結果', async ({ page }) => {
+  await openCase(page)
+  await page.getByTestId('rf-trial-run-btn').click()
+  await expect(page.locator('.trial-result')).toContainText('通過')
+  await page.reload()
+  await editSteps(page)
+  await expect(page.locator('.trial-result')).toContainText('通過')
+})
 
-      // 4. Wait for result message in chat
-      const resultBadge = page.locator('text=/通過|✓|✗|PASS|FAIL/')
-      await resultBadge.waitFor({ state: 'visible', timeout: 30000 })
+test('T259-7 試跑失敗時顯示錯誤與 AI 建議', async ({ page }) => {
+  await openCase(page, { fail: true })
+  await page.getByTestId('rf-trial-run-btn').click()
+  await expect(page.locator('.trial-result')).toContainText('失敗')
+  await expect(page.locator('.error-message')).toContainText('找不到按鈕')
+  await expect(page.getByText(suggestion)).toBeVisible()
+})
 
-      // 5. Verify result message contains expected fields
-      const chatBubble = page.locator('[class*="chat-bubble"], [class*="message"]').last()
-      const messageText = await chatBubble.textContent()
-
-      // Should contain status, elapsed time, or other result info
-      expect(messageText).toBeTruthy()
-
-      // 6. Refresh and verify persistence
-      await page.reload()
-
-      // Wait for Tab 2 to be interactive again
-      await tab2.click({ timeout: 5000 })
-
-      // Verify previous result still visible
-      const persistedResult = page.locator('text=/通過|✓|✗|PASS|FAIL/')
-      await persistedResult.waitFor({ state: 'visible', timeout: 5000 })
-    }
-  })
+test('T259-8 從空白腳本對話、試跑到重新載入歷史', async ({ page }) => {
+  await openCase(page, { empty: true })
+  await generateScript(page)
+  await page.getByTestId('rf-trial-run-btn').click()
+  await expect(page.locator('.trial-result')).toContainText('通過')
+  await page.reload()
+  await editSteps(page)
+  await expect(page.locator('.bubble-user')).toHaveText('輸出 Hello')
+  await expect(page.locator('.trial-result')).toContainText('通過')
 })

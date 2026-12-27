@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -19,7 +20,7 @@ from src.core.dependencies import (
     require_editor_or_above,
 )
 from src.core.path_utils import safe_join
-from src.execution.events import fetch_events_after
+from src.execution.events import fetch_events_after, next_event_signal, notify_streams
 from src.execution.recovery import TERMINAL_STATUSES
 from src.execution.worker import emit_queue_positions, get_worker
 from src.models.execution_event import ExecutionEvent
@@ -175,6 +176,7 @@ async def cancel_execution(execution_id: str, db: AsyncSession = Depends(get_db)
     record = await db.get(ExecutionRecord, execution_id, populate_existing=True)
     await enqueue_execution_notice(db, record)
     await db.commit()
+    notify_streams(execution_id)
     return await get_execution(execution_id, db)
 
 
@@ -184,7 +186,10 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
     record = await repo.get(execution_id)
     if record is None:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
+    return await _load_results(execution_id, db)
 
+
+async def _load_results(execution_id: str, db: AsyncSession) -> dict:
     from sqlalchemy.orm import joinedload, selectinload
 
     result = await db.execute(
@@ -221,6 +226,42 @@ async def get_execution_results(execution_id: str, db: AsyncSession = Depends(ge
 _SSE_POLL_INTERVAL_SEC = 1.0
 
 
+def _first_report_path(execution: ExecutionResponse, results: ExecutionResultsResponse) -> str | None:
+    """依結果頁的預設選擇查找報告。只提供存在的相對路徑，下載時仍需驗證登入。"""
+    number = results.items[0].case_number if results.items else ""
+    use_case_dir = bool(number and not execution.source_case_id)
+    candidates = [f"{number}/report.html"] if use_case_dir else ["report.html"]
+    if use_case_dir and execution.parallel_mode:
+        candidates.append("report.html")
+    base = get_settings().execution_reports_dir
+    for path in candidates:
+        try:
+            if safe_join(base, execution.id, path).is_file():
+                return path
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+async def _result_snapshot(execution_id: str) -> dict:
+    """小型清單直接隨終態傳送，避免瀏覽器另外往返查詢。"""
+    try:
+        async with AsyncSessionLocal() as session:
+            execution = ExecutionResponse(**await get_execution(execution_id, session))
+            if execution.status not in TERMINAL_STATUSES or execution.total_count > 100:
+                return {}
+            results = ExecutionResultsResponse(**await _load_results(execution_id, session))
+        snapshot = {"execution": execution.model_dump(), "items": results.model_dump()["items"]}
+        path = await asyncio.to_thread(_first_report_path, execution, results)
+        if path:
+            snapshot["execution"]["first_report_path"] = path
+        return snapshot
+    except Exception:
+        # 附帶資料失敗仍送出終態，前端會改由原有 API 查詢。
+        logging.getLogger(__name__).exception("Cannot attach results for %s", execution_id)
+        return {}
+
+
 def _parse_last_event_id(value: str | None) -> int:
     try:
         return max(0, int(value)) if value else 0
@@ -231,6 +272,7 @@ def _parse_last_event_id(value: str | None) -> int:
 @router.get("/{execution_id}/stream", response_class=StreamingResponse)
 async def stream_execution(
     execution_id: str,
+    include_results: bool = False,
     access_token: str | None = Cookie(default=None),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     db: AsyncSession = Depends(get_db)
@@ -247,20 +289,29 @@ async def stream_execution(
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
     after_id = _parse_last_event_id(last_event_id)
+    initial_status, total_cases = record.status, record.total_count
+    # 串流可能持續數分鐘，先歸還驗證請求所用的連線。
+    await db.rollback()
 
-    def _completion_from_record(rec) -> str:
-        return f"data: {json.dumps({'event': 'execution_completed', 'execution_id': execution_id, 'status': rec.status, 'passed': rec.passed_count, 'failed': rec.failed_count, 'total': rec.total_count, 'report_url': f'/api/v1/executions/{execution_id}/results', '__done__': True})}\n\n"
+    async def encode(payload: dict) -> str:
+        data = {key: value for key, value in payload.items() if key != "__done__"}
+        if include_results and payload.get("__done__"):
+            data.update(await _result_snapshot(execution_id))
+        return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
     async def event_generator():
         # 事件存在 execution_events（spec 003），每次連線從 Last-Event-ID 之後補送；
         # 新連線（重新整理頁面）會從頭重播，前端狀態因此能補齊。
         last_id = after_id
         if last_id == 0:
-            yield f"data: {json.dumps({'event': 'execution_started', 'execution_id': execution_id, 'status': record.status, 'total_cases': record.total_count})}\n\n"
+            yield await encode({"event": "execution_started", "execution_id": execution_id,
+                                "status": initial_status, "total_cases": total_cases})
 
         idle_ticks = 0
         saw_terminal = False
         while True:
+            # 先取得通知再讀 DB，避免查詢和等待之間遺漏新事件。
+            signal = next_event_signal(execution_id)
             async with AsyncSessionLocal() as poll_session:
                 events = await fetch_events_after(poll_session, execution_id, last_id)
                 current = None if events else await ExecutionRepository(poll_session).get(execution_id)
@@ -269,9 +320,7 @@ async def stream_execution(
                 idle_ticks = 0
                 for ev in events:
                     last_id = ev.id
-                    # Strip internal sentinel before sending to client
-                    send_event = {k: v for k, v in ev.payload.items() if k != "__done__"}
-                    yield f"id: {ev.id}\ndata: {json.dumps(send_event)}\n\n"
+                    yield f"id: {ev.id}\n" + await encode(ev.payload)
                     if ev.payload.get("__done__"):
                         return
                 continue
@@ -284,13 +333,20 @@ async def stream_execution(
                     saw_terminal = True
                     continue
                 # 已結束卻沒有結束事件（例如空清單、spec 003 之前的舊記錄）
-                yield _completion_from_record(current)
+                yield await encode({
+                    "event": "execution_completed", "execution_id": execution_id, "status": current.status,
+                    "passed": current.passed_count, "failed": current.failed_count, "total": current.total_count,
+                    "report_url": f"/api/v1/executions/{execution_id}/results", "__done__": True,
+                })
                 return
 
             idle_ticks += 1
             if idle_ticks % 15 == 0:
                 yield ": keep-alive\n\n"
-            await asyncio.sleep(_SSE_POLL_INTERVAL_SEC)
+            try:
+                await asyncio.wait_for(signal.wait(), timeout=_SSE_POLL_INTERVAL_SEC)
+            except asyncio.TimeoutError:
+                pass  # 保留定期查詢，補送其他行程或直接寫入 DB 的事件。
 
     return StreamingResponse(
         event_generator(),

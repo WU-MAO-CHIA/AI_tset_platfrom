@@ -138,7 +138,7 @@ async function handleQuery() {
       { sql: querySQL.value }
     )
     queryResult.value = res.data
-  } catch (err: unknown) {
+  } catch {
     queryError.value = '查詢失敗'
   }
 }

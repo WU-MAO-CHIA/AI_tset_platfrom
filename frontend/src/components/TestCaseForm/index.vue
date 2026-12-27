@@ -89,6 +89,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'TestCaseForm' })
+
 import { ref, reactive, computed, onMounted } from 'vue'
 import MediaUploader from '../MediaUploader/index.vue'
 import RFCodeUpload from '../RFCodeUpload/index.vue'

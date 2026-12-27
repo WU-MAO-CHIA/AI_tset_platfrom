@@ -9,6 +9,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'RunStrip' })
+
 import { computed } from 'vue'
 import type { RecentRun } from '../../services/checklistApi'
 import { formatDateTime } from '../../utils/format'

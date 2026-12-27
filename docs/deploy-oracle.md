@@ -89,9 +89,10 @@ nano backend/.env
 ```bash
 echo 'FRONTEND_PORT=127.0.0.1:8080' > .env
 echo "RUNNER_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> .env
 ```
 
-（專案根目錄的 `.env` 由 docker compose 讀取，和 `backend/.env` 是不同的檔案。`RUNNER_TOKEN` 是後端把測試交給 runner 容器用的密鑰，沒設定時 `docker compose` 會直接報錯。）
+Compose 從專案根目錄的 `.env` 讀取 `RUNNER_TOKEN` 和 `POSTGRES_PASSWORD`，分別用於 Runner 驗證和 PostgreSQL 登入。
 
 > **測試在哪裡執行**：RF 腳本能執行任意 Python，所以測試一律在獨立的 `runner` 容器裡跑。
 > 那裡沒有 JWT / LLM 金鑰、沒有資料庫與其他人的腳本，記憶體最多 3 GB、CPU 2 核，腳本本身再以低權限使用者執行。
@@ -143,21 +144,25 @@ Caddy 會自動即時轉送 SSE（`text/event-stream`），也不限制上傳大
 
 ## 7. 備份
 
-資料都在 Docker volume `autotest_backend-data`（資料庫、附件、執行報告）與 `autotest_robot-scripts`。以下腳本用 SQLite 的 backup API 取得一致的資料庫快照，再把整個 volume 打包。
+資料庫在 `autotest_postgres-data`，附件和報告在 `autotest_backend-data`，腳本在 `autotest_robot-scripts`。以下腳本使用 `pg_dump` 備份資料庫，並另外打包附件、報告和腳本。
 
 `~/backup.sh`：
 
 ```bash
 #!/bin/sh
 set -e
+umask 077
 cd ~/AI_tset_platfrom
 STAMP=$(date +%Y%m%d-%H%M)
 mkdir -p ~/backups
-docker compose exec -T backend python -c "import sqlite3; s=sqlite3.connect('data/autotest.db'); d=sqlite3.connect('data/backup.db'); s.backup(d); d.close()"
-docker run --rm -v autotest_backend-data:/data -v autotest_robot-scripts:/scripts -v ~/backups:/out alpine \
-  tar czf /out/autotest-$STAMP.tar.gz --exclude=autotest.db --exclude=autotest.db-wal --exclude=autotest.db-shm /data /scripts
-docker compose exec -T backend rm -f data/backup.db
-find ~/backups -name 'autotest-*.tar.gz' -mtime +14 -delete
+dump=$(mktemp "$HOME/backups/.autotest-$STAMP.XXXXXX")
+trap 'rm -f "$dump"' EXIT
+docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$dump"
+mv "$dump" "$HOME/backups/autotest-$STAMP.dump"
+docker run --rm -v autotest_backend-data:/data:ro -v autotest_robot-scripts:/scripts:ro alpine \
+  tar czf - --exclude=autotest.db --exclude=autotest.db-wal --exclude=autotest.db-shm /data /scripts \
+  > "$HOME/backups/autotest-$STAMP.tar.gz"
+find ~/backups \( -name 'autotest-*.tar.gz' -o -name 'autotest-*.dump' \) -mtime +14 -delete
 ```
 
 ```bash
@@ -165,7 +170,14 @@ chmod +x ~/backup.sh
 crontab -e   # 加入：0 3 * * * /home/ubuntu/backup.sh
 ```
 
-壓縮檔裡的 `data/backup.db` 就是資料庫，還原時改名為 `autotest.db` 放回 volume。備份檔最好再複製到 VM 以外的地方（例如 Oracle Object Storage，Always Free 有 20 GB）。
+還原時先啟動 PostgreSQL，將 `.dump` 還原到空的資料庫，再將壓縮檔中的附件、報告與腳本放回各自的 volume，最後啟動後端。
+
+```bash
+docker compose up -d --wait postgres
+docker compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < ~/backups/autotest-YYYYMMDD-HHMM.dump
+```
+
+備份檔最好再複製到 VM 以外的地方（例如 Oracle Object Storage，Always Free 有 20 GB）。
 
 ## 8. 更新版本
 
@@ -177,7 +189,7 @@ docker compose up -d --build
 
 每次啟動會自動套用資料庫 migration。
 
-> 從沒有 runner 容器的版本更新時，先在專案根目錄的 `.env` 加上 `RUNNER_TOKEN`（見第 4 步），否則 `docker compose` 會報錯。
+> 更新前確認專案根目錄的 `.env` 已設定 `RUNNER_TOKEN` 和 `POSTGRES_PASSWORD`（見第 4 步）。從 SQLite 版更新時，先保留舊資料庫的備份，既有紀錄需要另外匯入 PostgreSQL。
 
 ## 常見問題
 

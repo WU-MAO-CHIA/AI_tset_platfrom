@@ -38,6 +38,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ResultViewer' })
+
 import { computed, ref } from 'vue'
 import type { CaseResultItem } from '../../services/executionApi'
 

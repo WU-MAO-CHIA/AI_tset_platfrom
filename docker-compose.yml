@@ -2,6 +2,7 @@
 #
 #   準備：cp backend/.env.example backend/.env，填入 LLM 金鑰、JWT_SECRET_KEY、ADMIN_PASSWORD
 #         echo "RUNNER_TOKEN=$(openssl rand -hex 32)" >> .env   （專案根目錄的 .env，給 backend 與 runner 共用）
+#         echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> .env
 #   啟動：docker compose up -d --build
 #   開啟：http://localhost:8080（以環境變數 FRONTEND_PORT 變更）
 #
@@ -11,26 +12,50 @@
 name: autotest
 
 services:
+  postgres:
+    image: postgres:17
+    environment: &postgres_environment
+      POSTGRES_DB: autotest
+      POSTGRES_USER: autotest
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在專案根目錄的 .env 設定 POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
   backend:
     build: ./backend
     env_file: ./backend/.env
     environment:
-      # 固定使用容器內的資料路徑，覆寫 .env 中供本機開發用的設定。
-      # DATABASE_URL 須與 alembic.ini 的 sqlalchemy.url 一致（migration 讀的是 alembic.ini）。
-      DATABASE_URL: sqlite+aiosqlite:///./data/autotest.db
+      <<: *postgres_environment
+      POSTGRES_HOST: postgres
       MEDIA_ROOT: ./data/media
       ROBOT_SCRIPTS_DIR: ./robot_scripts
       EXECUTION_REPORTS_DIR: ./data/execution_reports
       # 測試交給 runner 容器執行；runner 解驗證碼時以 INTERNAL_API_URL 呼叫後端
       EXECUTION_RUNNER: remote
       RUNNER_URL: http://runner:9000
+      NO_PROXY: "runner,backend,localhost,127.0.0.1,${NO_PROXY:-}"
+      no_proxy: "runner,backend,localhost,127.0.0.1,${no_proxy:-}"
       RUNNER_TOKEN: ${RUNNER_TOKEN:?請在專案根目錄的 .env 設定 RUNNER_TOKEN（openssl rand -hex 32）}
       INTERNAL_API_URL: http://backend:8000
     depends_on:
+      postgres:
+        condition: service_healthy
       runner:
         condition: service_healthy
+    networks:
+      - default
+      - database
     volumes:
-      - backend-data:/app/data            # SQLite、附件、執行報告
+      - backend-data:/app/data            # 附件、執行報告
       - robot-scripts:/app/robot_scripts  # 產生的 .robot 腳本
     extra_hosts:
       # 容器內以 host.docker.internal 連到主機（例如本機 Ollama：OLLAMA_BASE_URL=http://host.docker.internal:11434）
@@ -74,4 +99,9 @@ services:
 
 volumes:
   backend-data:
+  postgres-data:
   robot-scripts:
+
+networks:
+  database:
+    internal: true

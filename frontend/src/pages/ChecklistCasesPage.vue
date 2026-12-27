@@ -15,7 +15,7 @@
     <!-- 已加入案例列表 -->
     <div class="section">
       <h2>已加入案例（{{ items.length }} 筆）</h2>
-      <div v-if="items.length === 0" class="empty">尚無案例{{ authStore.isEditor ? '，請從下方搜尋加入' : '' }}</div>
+      <div v-if="items.length === 0" class="empty">尚無案例{{ authStore.isEditor ? '，請從下方清單選擇加入' : '' }}</div>
       <table v-else class="data-table responsive-table case-table">
         <thead>
           <tr>
@@ -28,7 +28,7 @@
         </thead>
         <tbody>
           <tr v-for="(item, idx) in items" :key="item.item_id">
-            <td data-label="順序" class="idx">{{ item.position + 1 }}</td>
+            <td data-label="順序" class="idx">{{ idx + 1 }}</td>
             <td data-label="案例編號" class="muted">{{ item.case_number ?? '-' }}</td>
             <td class="cell-title">{{ item.name ?? '-' }}</td>
             <td data-label="備註">
@@ -54,41 +54,21 @@
       </button>
     </div>
 
-    <!-- 搜尋並加入案例（僅 editor 以上） -->
     <div v-if="authStore.isEditor" class="section">
-      <h2>搜尋案例</h2>
-      <div class="search-row">
-        <input v-model="searchKeyword" class="search-input" placeholder="輸入案例名稱或編號..." @input="onSearch" />
-      </div>
-      <div v-if="searchResults.length > 0" class="search-results">
-        <table class="data-table responsive-table case-table">
-          <thead>
-            <tr>
-              <th>案例編號</th>
-              <th>名稱</th>
-              <th>系統別</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="c in searchResults" :key="c.id">
-              <td data-label="案例編號" class="muted">{{ c.case_number }}</td>
-              <td class="cell-title">{{ c.name }}</td>
-              <td data-label="系統別">{{ c.system_category ?? '-' }}</td>
-              <td class="cell-actions row-actions">
-                <button
-                  class="btn-secondary btn-sm btn-add"
-                  :disabled="isAlreadyAdded(c.id)"
-                  @click="onAdd(c.id)"
-                >
-                  {{ isAlreadyAdded(c.id) ? '已加入' : '加入清單' }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else-if="searchKeyword" class="empty">沒有符合「{{ searchKeyword }}」的案例。</div>
+      <h2>測試案例清單</h2>
+      <TestCaseList>
+        <template #actions="{ item }">
+          <button
+            type="button"
+            class="btn-sm btn-add"
+            :class="isAlreadyAdded(item.id) ? 'btn-secondary' : 'btn-primary'"
+            :disabled="!ready || !!addingId || isAlreadyAdded(item.id)"
+            @click.stop="onAdd(item)"
+          >
+            {{ isAlreadyAdded(item.id) ? '已加入' : addingId === item.id ? '加入中…' : '加入清單' }}
+          </button>
+        </template>
+      </TestCaseList>
     </div>
   </div>
 </template>
@@ -97,6 +77,7 @@
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/authStore'
+import { useChecklistOverviewStore } from '../stores/checklistOverviewStore'
 import {
   getChecklistCases,
   addCaseToChecklist,
@@ -106,19 +87,20 @@ import {
   getChecklist,
   type ChecklistCaseItem,
 } from '../services/checklistApi'
-import { caseApi } from '../services/caseApi'
+import TestCaseList from '../components/TestCaseList/index.vue'
+import type { TestCaseSummary } from '../services/caseApi'
 
 const authStore = useAuthStore()
+const overview = useChecklistOverviewStore()
 const route = useRoute()
 const checklistId = route.params.id as string
 
 const items = ref<ChecklistCaseItem[]>([])
 const checklistName = ref('')
 const errorMsg = ref('')
-const searchKeyword = ref('')
-const searchResults = ref<any[]>([])
+const ready = ref(false)
+const addingId = ref('')
 const reorderDirty = ref(false)
-let searchTimeout: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
   try {
@@ -128,6 +110,7 @@ onMounted(async () => {
     ])
     items.value = [...casesData.items].sort((a, b) => a.position - b.position)
     checklistName.value = clData.name
+    ready.value = true
   } catch {
     errorMsg.value = '載入失敗'
   }
@@ -137,32 +120,20 @@ function isAlreadyAdded(caseId: string) {
   return items.value.some((item) => item.test_case_id === caseId)
 }
 
-function onSearch() {
-  if (searchTimeout) clearTimeout(searchTimeout)
-  if (!searchKeyword.value.trim()) {
-    searchResults.value = []
-    return
-  }
-  searchTimeout = setTimeout(async () => {
-    try {
-      const res = await caseApi.listCases({ keyword: searchKeyword.value, page_size: 20 })
-      searchResults.value = res.data.items
-    } catch {
-      searchResults.value = []
-    }
-  }, 300)
-}
-
-async function onAdd(caseId: string) {
+async function onAdd(c: TestCaseSummary) {
+  if (!ready.value || addingId.value || isAlreadyAdded(c.id)) return
+  addingId.value = c.id
   errorMsg.value = ''
   try {
-    await addCaseToChecklist(checklistId, caseId)
-    const casesData = await getChecklistCases(checklistId)
-    items.value = [...casesData.items].sort((a, b) => a.position - b.position)
-  } catch (err: any) {
-    errorMsg.value = err?.response?.data?.error === 'case_already_in_checklist'
-      ? '案例已在清單中'
-      : '加入失敗'
+    const added = await addCaseToChecklist(checklistId, c.id)
+    items.value.push({
+      ...added, test_case_id: c.id, case_number: c.case_number, name: c.name, notes: null,
+    })
+    overview.patch(checklistId, { case_count: items.value.length })
+  } catch {
+    errorMsg.value = '加入失敗，請重新整理後再試'
+  } finally {
+    addingId.value = ''
   }
 }
 
@@ -171,6 +142,7 @@ async function onRemove(caseId: string) {
   try {
     await removeCaseFromChecklist(checklistId, caseId)
     items.value = items.value.filter((item) => item.test_case_id !== caseId)
+    overview.patch(checklistId, { case_count: items.value.length })
   } catch {
     errorMsg.value = '移除失敗'
   }
@@ -228,9 +200,6 @@ async function saveOrder() {
 .notes-input { width: 100%; min-width: 160px; padding: 5px 8px; }
 .row-actions { white-space: nowrap; text-align: right; }
 .row-actions button + button { margin-left: 6px; }
-
-.search-row { margin-bottom: 12px; }
-.search-input { width: 320px; max-width: 100%; }
 
 .empty { color: var(--ink-muted); padding: 16px 0; }
 .error-banner { background: var(--fail-bg); color: var(--fail); padding: 10px 16px; border-radius: var(--radius); margin-bottom: 16px; }

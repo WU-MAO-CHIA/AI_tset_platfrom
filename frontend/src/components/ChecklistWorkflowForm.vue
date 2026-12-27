@@ -1,11 +1,24 @@
 <template>
   <form @submit.prevent="save">
+    <p>Runner 是實際執行測試的環境。啟用流程後，案例會依清單順序逐一執行，即使分別使用網頁和桌面環境也一樣。任一階段未通過，後續案例會略過。</p>
+    <p v-if="items.length < 2">目前清單少於兩個案例，沒有下一階段要接收資料，可保持關閉。</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="saved" role="status">已儲存流程設定。</p>
     <fieldset :disabled="working || !loaded">
       <label><input v-model="enabled" type="checkbox" /> 依清單順序執行，階段未通過時停止</label>
       <div v-if="enabled">
-        <p>填入各階段要提供給後續案例的 RF 變數名稱，以逗號分隔。</p>
+        <p>例如網頁案例建立訂單後，可將訂單編號傳給桌面案例查核。只有需要傳值的階段才要填入輸出名稱，多個名稱用逗號分隔。</p>
+        <details>
+          <summary>如何傳遞訂單編號</summary>
+          <p>在建立訂單的案例下方填入 <code>ORDER_ID</code>。在該案例的 Robot Framework 腳本匯入以下函式庫，取得訂單編號後呼叫 <code>Set Workflow Output</code>。</p>
+          <pre>*** Settings ***
+Library    ${CURDIR}/../libs/WorkflowOutputLibrary.py
+
+*** Test Cases ***
+輸出訂單編號
+    Set Workflow Output    ORDER_ID    SO-098</pre>
+          <p>將範例的 SO-098 換成實際訂單編號。後續案例用 <code>${ORDER_ID}</code> 取值。若已設定的輸出缺漏，流程會停止。</p>
+        </details>
         <ol>
           <li v-for="item in items" :key="item.id">
             <label>
@@ -15,7 +28,7 @@
           </li>
         </ol>
       </div>
-      <button type="submit" :disabled="enabled && !items.length">儲存流程設定</button>
+      <button class="btn-secondary" type="submit" :disabled="enabled && !items.length">儲存流程設定</button>
     </fieldset>
   </form>
 </template>
@@ -83,6 +96,11 @@ async function save() {
 </script>
 
 <style scoped>
-fieldset { border: 0; padding: 0; margin: 0; }
+form { margin-top: 8px; max-width: 760px; line-height: 1.6; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+p, details, button { margin: 8px 0; }
+summary { cursor: pointer; color: var(--brand-strong); }
+pre { background: var(--table-head); overflow-x: auto; padding: 12px; }
+ol { padding-left: 24px; }
 li label { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .25rem; }
 </style>

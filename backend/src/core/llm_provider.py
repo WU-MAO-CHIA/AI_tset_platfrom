@@ -1,7 +1,10 @@
 import logging
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import httpx
+
+if TYPE_CHECKING:
+    from anthropic.types import Message
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,16 @@ def _anthropic_system_blocks(system: str, cache_prefix: str) -> list[dict]:
     return blocks
 
 
+def _anthropic_text(message: "Message") -> str:
+    """僅串接 Claude 回覆的文字，略過思考、工具等非文字區塊。"""
+    text = "".join(block.text for block in message.content if block.type == "text")
+    if not text.strip():
+        if message.stop_reason == "max_tokens":
+            raise RuntimeError("Claude 已達輸出上限，未回傳文字，請縮短需求後重試。")
+        raise RuntimeError("Claude 未回傳文字，請稍後再試。")
+    return text
+
+
 class AnthropicProvider:
     def __init__(self, api_key: str, model: str = "claude-3-5-sonnet-20241022") -> None:
         self.model = model
@@ -53,7 +66,7 @@ class AnthropicProvider:
             max_tokens=2048,
             messages=[{"role": "user", "content": prompt}],
         )
-        return message.content[0].text
+        return _anthropic_text(message)
 
     async def complete_with_vision(self, prompt: str, media_list: list) -> str:
         import base64
@@ -83,7 +96,7 @@ class AnthropicProvider:
             max_tokens=2048,
             messages=[{"role": "user", "content": content}],
         )
-        return message.content[0].text
+        return _anthropic_text(message)
 
     async def complete_with_messages(self, messages: list[dict], system: str = "", cache_prefix: str = "") -> str:
         client = self._get_client()
@@ -104,7 +117,7 @@ class AnthropicProvider:
             self.model, usage.input_tokens, usage.cache_creation_input_tokens or 0,
             usage.cache_read_input_tokens or 0, usage.output_tokens,
         )
-        return message.content[0].text
+        return _anthropic_text(message)
 
 
 class OpenAIProvider:

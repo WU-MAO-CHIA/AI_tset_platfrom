@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useExecutionStore } from '../../src/stores/executionStore'
 import ResultPage from '../../src/pages/ResultPage.vue'
 import * as executionApiModule from '../../src/services/executionApi'
 
@@ -32,7 +34,70 @@ const ITEMS = [
 ]
 
 describe('ResultPage', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+  })
+
+  it('shows streamed results synchronously while the report is still loading', async () => {
+    const store = useExecutionStore()
+    store.startExecution(EXECUTION.id)
+    store.handleSSEEvent({ event: 'execution_completed', execution: EXECUTION, items: ITEMS })
+    vi.mocked(executionApiModule.getRfReportStatus).mockResolvedValue({ available: true })
+    const wrapper = mount(ResultPage)
+    expect(wrapper.get('.case-results').text()).toContain('MMA-001')
+    expect(wrapper.get('[role="status"]').text()).toContain('正在載入 RF')
+    expect(executionApiModule.getExecution).not.toHaveBeenCalled()
+    expect(executionApiModule.getExecutionResults).not.toHaveBeenCalled()
+    expect(store.finalRecord).toBeNull()
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(true)
+  })
+
+  it.each([
+    ['MMA-001/report.html', false],
+    ['report.html', true],
+  ] as const)('uses the confirmed first report %s without another round trip', (path, parallel) => {
+    const store = useExecutionStore()
+    store.startExecution(EXECUTION.id)
+    store.handleSSEEvent({
+      event: 'execution_completed',
+      execution: { ...EXECUTION, source_case_id: null, checklist_id: 'cl-1', parallel_mode: parallel, first_report_path: path },
+      items: ITEMS,
+    })
+    const wrapper = mount(ResultPage)
+    expect(wrapper.get('iframe').attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/' + path)
+    expect(executionApiModule.getRfReportStatus).not.toHaveBeenCalled()
+  })
+
+  it('ignores an unexpected report path and checks the selected case instead', async () => {
+    const store = useExecutionStore()
+    store.startExecution(EXECUTION.id)
+    store.handleSSEEvent({
+      event: 'execution_completed',
+      execution: { ...EXECUTION, source_case_id: null, first_report_path: 'OTHER/report.html' },
+      items: ITEMS,
+    })
+    vi.mocked(executionApiModule.getRfReportStatus).mockResolvedValue({ available: false })
+    const wrapper = mount(ResultPage)
+    await flushPromises()
+    expect(executionApiModule.getRfReportStatus).toHaveBeenCalledWith('exec-1', 'MMA-001/report.html')
+    expect(wrapper.find('iframe').exists()).toBe(false)
+  })
+
+  it('never shows results belonging to another execution', async () => {
+    const store = useExecutionStore()
+    store.startExecution('other')
+    store.handleSSEEvent({ event: 'execution_completed', execution: { ...EXECUTION, id: 'other' }, items: ITEMS })
+    mockTerminal()
+    vi.mocked(executionApiModule.getRfReportStatus).mockResolvedValue({ available: false })
+    const wrapper = mount(ResultPage)
+    expect(wrapper.find('.case-results').exists()).toBe(false)
+    expect(executionApiModule.getExecution).toHaveBeenCalledWith('exec-1')
+    expect(executionApiModule.getExecutionResults).toHaveBeenCalledWith('exec-1')
+    await flushPromises()
+    expect(wrapper.get('.case-results').text()).toContain('MMA-001')
+  })
 
   function mockTerminal(status = 'failed') {
     vi.mocked(executionApiModule.getExecution).mockResolvedValue({ ...EXECUTION, status } as any)

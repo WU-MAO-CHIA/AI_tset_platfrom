@@ -70,6 +70,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ScheduleForm' })
+
 import { onMounted, reactive, ref } from 'vue'
 import RunnerEnvironmentSelect from '../RunnerEnvironmentSelect/index.vue'
 import { listEnvironments, type EnvironmentKind, type RunnerEnvironment } from '../../services/runnerEnvironmentApi'

@@ -19,9 +19,11 @@
         <button
           data-testid="btn-execute"
           class="btn-primary"
+          :disabled="submitting"
+          :aria-busy="submitting"
           @click="handleExecute"
         >
-          執行測試
+          {{ submitting ? '正在送出…' : '執行測試' }}
         </button>
       </div>
     </div>
@@ -221,6 +223,7 @@ import {
 import { executeChecklist } from '../services/executionApi'
 import { downloadRobotPackage } from '../services/checklistApi'
 import { useAuthStore } from '../stores/authStore'
+import { useChecklistOverviewStore } from '../stores/checklistOverviewStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
 import CiTokenPanel from '../components/CiTokenPanel.vue'
 import ChecklistWorkflowForm from '../components/ChecklistWorkflowForm.vue'
@@ -255,6 +258,7 @@ async function exportPackage() {
 
 
 const authStore = useAuthStore()
+const overview = useChecklistOverviewStore()
 
 const route = useRoute()
 const router = useRouter()
@@ -348,6 +352,7 @@ async function saveEdit() {
   try {
     const updated = await updateChecklist(checklist.value.id, editName.value)
     checklist.value = { ...checklist.value, ...updated }
+    overview.patch(checklist.value.id, { name: checklist.value.name })
     editModalOpen.value = false
   } catch {
     errorMsg.value = '編輯失敗'
@@ -361,6 +366,7 @@ async function handleDelete() {
   errorMsg.value = ''
   try {
     await deleteChecklist(checklist.value.id)
+    overview.clear()
     router.push('/checklists')
   } catch (err: any) {
     const code = err?.response?.status
@@ -372,13 +378,15 @@ async function handleDelete() {
   }
 }
 
+const submitting = ref(false)
 async function handleExecute() {
-  if (!checklist.value) return
+  if (!checklist.value || submitting.value) return
   if (checklist.value.items.length === 0) {
     alert('測試清單為空，請先新增案例')
     return
   }
   errorMsg.value = ''
+  submitting.value = true
   try {
     const { execution_id } = await executeChecklist(checklist.value.id, {
       parallel_mode: false,
@@ -386,9 +394,11 @@ async function handleExecute() {
       linux_environment_id: linuxEnvironmentId.value,
       windows_environment_id: windowsEnvironmentId.value,
     })
-    router.push(`/executions/${execution_id}`)
+    await router.push(`/executions/${execution_id}`)
   } catch {
     errorMsg.value = '執行失敗，請稍後再試'
+  } finally {
+    submitting.value = false
   }
 }
 

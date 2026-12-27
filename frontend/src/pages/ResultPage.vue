@@ -1,6 +1,13 @@
 <template>
   <div class="result-page">
-    <div v-if="loading" class="loading">載入中...</div>
+    <div class="page-header">
+      <h1>執行結果</h1>
+      <div class="header-actions">
+        <button class="btn-secondary" @click="goBack">返回</button>
+        <button class="btn-primary" :disabled="!execution" @click="handleExportReport">匯出報告</button>
+      </div>
+    </div>
+    <div v-if="loading" class="loading">正在取得執行結果…</div>
 
     <div v-else-if="fetchError" class="fetch-error">
       <p>{{ fetchError }}</p>
@@ -8,14 +15,6 @@
     </div>
 
     <template v-else>
-      <div class="page-header">
-        <h1>執行結果</h1>
-        <div class="header-actions">
-          <button class="btn-secondary" @click="goBack">返回</button>
-          <button class="btn-primary" @click="handleExportReport">匯出報告</button>
-        </div>
-      </div>
-
       <div v-if="execution" class="execution-summary">
         <span>執行 ID：{{ execution.id }}</span>
         <span>狀態：{{ executionStatusLabel(execution.status) }}</span>
@@ -81,6 +80,7 @@
             title="RF 測試報告"
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           />
+          <div v-else-if="checkingReport" class="rf-report-placeholder" role="status">正在載入 RF 測試報告…</div>
           <div v-else class="rf-report-placeholder" data-testid="rf-report-missing">
             尚無 RF 測試報告{{ missingReason ? `：${missingReason}` : '' }}
           </div>
@@ -94,14 +94,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getExecution, getExecutionResults, exportReport, getRfReportStatus, isTerminalEvent, streamExecution, type ExecutionRecord, type CaseResultItem } from '../services/executionApi'
+import { useExecutionStore } from '../stores/executionStore'
 import { triggerLabel } from '../utils/scheduleFormat'
 
 const route = useRoute()
 const router = useRouter()
 
+const store = useExecutionStore()
+const checkingReport = ref(false)
 const loading = ref(true)
 const fetchError = ref<string | null>(null)
 const streamMessage = ref<string | null>(null)
@@ -128,18 +131,40 @@ function iterationReportUrl(path: string): string {
 
 let evtSource: EventSource | null = null
 
+let requestId = 0
+let reportRequest = 0
+
+function showSnapshot(data: unknown): boolean {
+  const { execution: record, items } = data as { execution?: ExecutionRecord; items?: CaseResultItem[] }
+  if (!record || record.id !== executionId.value || !isFinished(record.status) || !Array.isArray(items)) return false
+  execution.value = record
+  caseResults.value = items
+  loading.value = false
+  const path = record.first_report_path
+  if (path && (path === rfReportPrefix.value + 'report.html' || (record.parallel_mode && path === 'report.html'))) {
+    reportPath.value = path
+    reportAvailable.value = true
+  } else {
+    void checkReportAvailable()
+  }
+  return true
+}
+
 async function fetchResults() {
-  loading.value = true
+  const id = executionId.value
+  const request = ++requestId
+  loading.value = !execution.value
   fetchError.value = null
   try {
-    execution.value = await getExecution(executionId.value)
-    const data = await getExecutionResults(executionId.value)
+    const [record, data] = await Promise.all([getExecution(id), getExecutionResults(id)])
+    if (request !== requestId) return
+    execution.value = record
     caseResults.value = data.items
-
-    // 試跑／執行在背景非同步進行，剛導頁進來時通常還是 running，
-    // 訂閱 SSE 等待完成後再重新抓一次以取得最終狀態與報告
-    if (!isFinished(execution.value.status) && !evtSource) {
-      evtSource = streamExecution(executionId.value, (data) => {
+    if (isFinished(record.status)) {
+      void checkReportAvailable()
+    } else if (!evtSource) {
+      evtSource = streamExecution(id, (data) => {
+        if (request !== requestId) return
         const event = data as { event?: string; message?: string }
         if (event.event === 'stream_error') {
           streamMessage.value = event.message ?? null
@@ -148,20 +173,16 @@ async function fetchResults() {
         } else if (isTerminalEvent(data)) {
           streamMessage.value = null
           evtSource = null
-          fetchResults()
+          if (!showSnapshot(data)) void fetchResults()
         }
-      })
-    } else if (isFinished(execution.value.status)) {
-      // 終態才查報告是否存在，避免 iframe 直接渲染 404 JSON
-      await checkReportAvailable()
+      }, true)
     }
   } catch (e: any) {
-    if (e.message !== 'Unauthorized') {
+    if (request === requestId && e.message !== 'Unauthorized') {
       fetchError.value = e.message || '載入失敗'
     }
-    // 401 由 apiClient 攔截後跳轉 /login，不需額外處理
   } finally {
-    loading.value = false
+    if (request === requestId) loading.value = false
   }
 }
 
@@ -197,11 +218,14 @@ function statusLabel(status: string): string {
 }
 
 async function checkReportAvailable() {
+  const request = ++reportRequest
+  checkingReport.value = true
   reportAvailable.value = false
   missingReason.value = ''
   const primary = `${rfReportPrefix.value}report.html`
   try {
     const res = await getRfReportStatus(executionId.value, primary)
+    if (request !== reportRequest) return
     if (res.available) {
       reportPath.value = primary
       reportAvailable.value = true
@@ -209,6 +233,7 @@ async function checkReportAvailable() {
     }
     if (execution.value?.parallel_mode && primary !== 'report.html') {
       const rootRes = await getRfReportStatus(executionId.value, 'report.html')
+      if (request !== reportRequest) return
       if (rootRes.available) {
         reportPath.value = 'report.html'
         reportAvailable.value = true
@@ -216,7 +241,9 @@ async function checkReportAvailable() {
       }
     }
   } catch {
-    reportAvailable.value = false
+    if (request !== reportRequest) return
+  } finally {
+    if (request === reportRequest) checkingReport.value = false
   }
   if (!reportAvailable.value) {
     // 優先顯示第一個失敗案例的原因，否則給通用說明
@@ -241,8 +268,27 @@ async function handleExportReport() {
   }
 }
 
-onMounted(fetchResults)
-onUnmounted(() => evtSource?.close())
+watch(executionId, (id, _, onCleanup) => {
+  if (!id) return
+  execution.value = null
+  caseResults.value = []
+  selectedReportCase.value = ''
+  reportAvailable.value = false
+  streamMessage.value = null
+  fetchError.value = null
+  // 完成事件已附帶這次執行的結果，首次繪製直接顯示，再獨立載入報告。
+  if (showSnapshot({ execution: store.finalRecord, items: store.caseResults })) {
+    store.reset()
+  } else {
+    void fetchResults()
+  }
+  onCleanup(() => {
+    requestId++
+    reportRequest++
+    evtSource?.close()
+    evtSource = null
+  })
+}, { immediate: true })
 </script>
 
 <style scoped>

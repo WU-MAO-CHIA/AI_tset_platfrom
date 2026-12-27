@@ -61,6 +61,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ChecklistView' })
+
 import { ref } from 'vue'
 import type { ChecklistDetail } from '../../services/checklistApi'
 

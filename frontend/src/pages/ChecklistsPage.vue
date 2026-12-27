@@ -15,14 +15,18 @@
       />
     </div>
 
+    <p v-if="loadFailed" role="alert">
+      {{ checklists.length ? '更新失敗，目前顯示上次的清單。' : '清單載入失敗。' }}
+      <button class="btn-secondary" @click="fetchChecklists()">重試</button>
+    </p>
     <div v-if="loading" class="loading">載入中...</div>
 
-    <div v-else-if="checklists.length === 0" class="empty-state">
+    <div v-else-if="!loadFailed && checklists.length === 0" class="empty-state">
       <p>{{ keyword ? '沒有符合搜尋的清單。' : '還沒有測試清單，按「建立清單」把案例組成一份可執行的清單。' }}</p>
     </div>
 
     <!-- 條列式清單表格（比照 CasesPage） -->
-    <table v-else class="data-table responsive-table checklist-table">
+    <table v-else-if="checklists.length" class="data-table responsive-table checklist-table">
       <thead>
         <tr>
           <th class="sortable" @click="toggleSort('name')">
@@ -63,9 +67,9 @@
     </table>
 
     <div class="pagination" v-if="total > pageSize">
-      <button :disabled="page <= 1" @click="page--">上一頁</button>
+      <button :disabled="page <= 1" @click="page--; fetchChecklists()">上一頁</button>
       <span>第 {{ page }} 頁 / 共 {{ Math.ceil(total / pageSize) }} 頁</span>
-      <button :disabled="page * pageSize >= total" @click="page++">下一頁</button>
+      <button :disabled="page * pageSize >= total" @click="page++; fetchChecklists()">下一頁</button>
     </div>
 
     <!-- 建立清單 Modal -->
@@ -84,20 +88,23 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { listChecklists, createChecklist, type Checklist } from '../services/checklistApi'
 import { useAuthStore } from '../stores/authStore'
+import { CHECKLIST_PAGE_SIZE, useChecklistOverviewStore } from '../stores/checklistOverviewStore'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import RunStrip from '../components/RunStrip/index.vue'
 import { formatDate, formatDateTime } from '../utils/format'
 
 const authStore = useAuthStore()
+const overview = useChecklistOverviewStore()
 
 const checklists = ref<Checklist[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = 20
+const pageSize = CHECKLIST_PAGE_SIZE
 const loading = ref(false)
+const loadFailed = ref(false)
 const keyword = ref('')
 const sortBy = ref('created_at')
 const sortOrder = ref<'asc' | 'desc'>('desc')
@@ -131,20 +138,34 @@ function sortIndicator(col: string): string {
   return sortOrder.value === 'asc' ? '↑' : '↓'
 }
 
+let requestId = 0
 async function fetchChecklists() {
-  loading.value = true
+  const id = ++requestId
+  const query = keyword.value.trim()
+  const isDefault = page.value === 1 && !query && sortBy.value === 'created_at' && sortOrder.value === 'desc'
+  const cached = isDefault ? overview.firstPage : undefined
+  checklists.value = cached?.items ?? []
+  total.value = cached?.total ?? 0
+  loading.value = !cached
+  loadFailed.value = false
   try {
-    const data = await listChecklists(page.value, pageSize, keyword.value || undefined, sortBy.value, sortOrder.value)
+    const data = isDefault
+      ? await overview.refresh()
+      : await listChecklists(page.value, pageSize, query || undefined, sortBy.value, sortOrder.value)
+    if (id !== requestId) return
     checklists.value = data.items
     total.value = data.total
+  } catch {
+    if (id === requestId) loadFailed.value = true
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
 async function handleCreate() {
   if (!newName.value) return
   await createChecklist({ name: newName.value, case_ids: [] })
+  overview.clear()
   newName.value = ''
   showCreate.value = false
   await fetchChecklists()
@@ -167,8 +188,10 @@ function lastRunText(cl: Checklist): string {
   return formatDateTime(last.started_at ?? last.finished_at)
 }
 
-watch(page, fetchChecklists)
-onMounted(fetchChecklists)
+void fetchChecklists()
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
 </script>
 
 <style scoped>

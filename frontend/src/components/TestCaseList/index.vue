@@ -1,8 +1,8 @@
 <template>
   <div class="case-list">
     <div class="filters">
-      <input v-model="filters.keyword" placeholder="搜尋名稱..." @input="onFilterChange" />
-      <select v-model="filters.system_category" @change="onFilterChange">
+      <input v-model="filters.keyword" type="search" class="search-input" placeholder="搜尋案例名稱或編號..." aria-label="搜尋案例名稱或編號" @input="onFilterChange" />
+      <select v-model="filters.system_category" aria-label="系統別" @change="onFilterChange">
         <option value="">全部系統別</option>
         <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
       </select>
@@ -30,21 +30,24 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="c in cases" :key="c.id" @click="$emit('select', c)" class="clickable">
+        <tr v-for="c in cases" :key="c.id" @click="$emit('select', c)" :class="{ clickable: !$slots.actions }">
           <td data-label="編號" class="case-number">{{ c.case_number }}</td>
           <td class="cell-title">{{ c.name }}</td>
           <td data-label="系統別">{{ c.system_category || '-' }}</td>
           <td data-label="版本">v{{ c.version }}</td>
           <td data-label="更新時間">{{ formatDate(c.updated_at) }}</td>
           <td v-if="authStore.isEditor" class="cell-actions row-actions">
-            <button class="btn-secondary" @click.stop="$emit('edit', c)">編輯</button>
-            <button class="btn-danger" @click.stop="$emit('delete', c)">刪除</button>
+            <slot name="actions" :item="c">
+              <button class="btn-secondary" @click.stop="$emit('edit', c)">編輯</button>
+              <button class="btn-danger" @click.stop="$emit('delete', c)">刪除</button>
+            </slot>
           </td>
         </tr>
       </tbody>
     </table>
 
-    <p v-else-if="!loading && !cases.length" class="empty-state">沒有符合條件的測試案例，試著調整搜尋或系統別。</p>
+    <p v-else-if="loadFailed" role="alert">案例載入失敗 <button class="btn-secondary" @click="load()">重試</button></p>
+    <p v-else-if="!loading" class="empty-state">沒有符合條件的測試案例，試著調整搜尋或系統別。</p>
     <p v-if="loading" class="empty-state">載入中...</p>
 
     <div class="pagination" v-if="total > pageSize">
@@ -56,7 +59,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+defineOptions({ name: 'TestCaseList' })
+
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { caseApi, type TestCaseSummary } from '../../services/caseApi'
 import { formatDate } from '../../utils/format'
 import { useAuthStore } from '../../stores/authStore'
@@ -74,6 +79,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
+const loadFailed = ref(false)
 const categories = ref<string[]>([])
 
 const filters = reactive({ keyword: '', system_category: '' })
@@ -81,6 +87,7 @@ const sortBy = ref('created_at')
 const sortOrder = ref<'asc' | 'desc'>('desc')
 
 let debounceTimer: ReturnType<typeof setTimeout>
+onUnmounted(() => clearTimeout(debounceTimer))
 function onFilterChange() {
   clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => { page.value = 1; load() }, 300)
@@ -102,33 +109,42 @@ function sortIndicator(col: string): string {
   return sortOrder.value === 'asc' ? '↑' : '↓'
 }
 
+let requestId = 0
 async function load() {
+  const id = ++requestId
+  loadFailed.value = false
   loading.value = true
   try {
     const res = await caseApi.listCases({
-      keyword: filters.keyword || undefined,
+      keyword: filters.keyword.trim() || undefined,
       system_category: filters.system_category || undefined,
       page: page.value,
       page_size: pageSize.value,
       sort_by: sortBy.value,
       order: sortOrder.value,
     })
+    if (id !== requestId) return
     cases.value = res.data.items
     total.value = res.data.total
+  } catch {
+    if (id !== requestId) return
+    cases.value = []
+    total.value = 0
+    loadFailed.value = true
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
 
 onMounted(async () => {
+  void load()
   try {
     const res = await caseApi.listCategories()
     categories.value = res.data.items
   } catch {
     // silently ignore; filter will have no categories
   }
-  load()
 })
 
 defineExpose({ load })

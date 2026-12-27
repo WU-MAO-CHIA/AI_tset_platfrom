@@ -1,6 +1,11 @@
 import axios, { type AxiosError } from 'axios'
 import { RENEWED_TOKEN_HEADER, clearSession, storeRenewedToken } from './session'
 
+interface ApiErrorPayload {
+  detail?: string | { message?: string } | { msg?: string }[]
+  message?: string
+}
+
 const apiClient = axios.create({
   baseURL: '/api/v1',
   headers: {
@@ -25,7 +30,7 @@ apiClient.interceptors.response.use(
     storeRenewedToken(response.headers[RENEWED_TOKEN_HEADER])
     return response
   },
-  (error: AxiosError<{ error: string; message: string }>) => {
+  (error: AxiosError<ApiErrorPayload>) => {
     if (error.response?.status === 401) {
       if (!_redirectingToLogin) {
         _redirectingToLogin = true
@@ -36,12 +41,12 @@ apiClient.interceptors.response.use(
       }
       return Promise.reject(new Error('Unauthorized'))
     }
-    const detail = (error.response?.data as any)?.detail
-    const message =
-      (typeof detail === 'string' ? detail : detail?.message) ??
-      (error.response?.data as any)?.message ??
-      error.message
-    return Promise.reject(new Error(message))
+    const data = error.response?.data
+    const detail = data?.detail
+    const message = Array.isArray(detail)
+      ? detail.find((item) => typeof item?.msg === 'string')?.msg?.replace(/^Value error, /, '')
+      : typeof detail === 'string' ? detail : detail?.message
+    return Promise.reject(new Error(message ?? data?.message ?? error.message))
   }
 )
 

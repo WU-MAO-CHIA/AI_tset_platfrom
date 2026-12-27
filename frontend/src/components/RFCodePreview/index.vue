@@ -38,9 +38,7 @@
     </div>
     <p v-if="error && !chatMode" data-testid="rf-error" class="error">{{ error }}</p>
     <p v-if="saveError" class="error">{{ saveError }}</p>
-    <div v-if="rfCode" class="code-block">
-      <pre><code>{{ rfCode }}</code></pre>
-    </div>
+    <RFCodeEditor v-if="rfCode" :model-value="rfCode" read-only class="code-block" />
     <div v-else class="placeholder">
       <span v-if="chatMode">向 AI 描述測試功能，每次 AI 回應後 RF 腳本將自動更新。</span>
       <span v-else>點擊「翻譯為 Robot Framework」按鈕，AI 將自動將測試步驟轉換為可執行的 Robot Framework 腳本。</span>
@@ -49,8 +47,11 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'RFCodePreview' })
+
 import { ref, watch, computed, onMounted } from 'vue'
 import { caseApi } from '../../services/caseApi'
+import RFCodeEditor from '../RFCodeEditor/index.vue'
 
 const props = defineProps<{
   mainSteps: string
@@ -154,9 +155,7 @@ async function onTrialRun() {
 .rf-header button:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-save { background: var(--brand) !important; color: var(--brand-ink) !important; }
 .btn-trial-run { background: #a855f7 !important; }
-.code-block { background: #1e1e2e; border-radius: 6px; padding: 12px; overflow-x: auto; }
-pre { margin: 0; }
-code { font-family: 'Courier New', monospace; font-size: 13px; color: #cdd6f4; white-space: pre; }
+.code-block { height: max(400px, calc(100vh - 280px)); overflow: hidden; }
 .placeholder { font-size: 13px; color: #888; padding: 12px; background: #f8f8f8; border-radius: 6px; border: 1px dashed #ccc; }
 .error { color: red; font-size: 13px; margin: 0; }
 </style>

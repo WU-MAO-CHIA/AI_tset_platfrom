@@ -69,6 +69,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ScheduleList' })
+
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScheduleForm from '../ScheduleForm/index.vue'

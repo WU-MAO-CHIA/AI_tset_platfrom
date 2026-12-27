@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -7,6 +7,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
     pass
+
+
+def naive_utc_now() -> datetime:
+    """供既有不含時區的 DateTime 欄位寫入 UTC 時間。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class TimestampMixin:

@@ -89,6 +89,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'PageExplorer' })
+
 import { ref, computed, onUnmounted } from 'vue'
 import { caseApi, type ExploreElement } from '../../services/caseApi'
 

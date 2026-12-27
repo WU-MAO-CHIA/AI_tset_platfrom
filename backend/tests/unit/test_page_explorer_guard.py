@@ -39,3 +39,24 @@ async def test_data_url_allowed():
 
 async def test_public_ip_allowed():
     assert await _guard("https://1.1.1.1/") == "continue"
+
+
+async def test_proxy_dns_only_for_configured_https_origin(monkeypatch):
+    import socket
+
+    def unavailable(*args, **kwargs):
+        raise socket.gaierror()
+
+    monkeypatch.setattr(socket, "getaddrinfo", unavailable)
+    monkeypatch.setenv("EXPLORER_PROXY_HOST", "example.org")
+    monkeypatch.delenv("EXPLORER_PROXY_SERVER", raising=False)
+    assert (await _guard("https://example.org/")).startswith("abort")
+    monkeypatch.setenv("EXPLORER_PROXY_SERVER", "http://proxy:8080")
+    explorer = PageExplorerService()
+    for origin in ("https://example.org", "http://example.org", "https://example.org:8443",
+                   "https://example.org.invalid"):
+        route = FakeRoute(origin + "/")
+        await explorer._guard_request(route)
+        assert (route.result == "continue") == (origin == "https://example.org")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("127.0.0.1", 0))])
+    assert (await _guard("https://example.org/")).startswith("abort")

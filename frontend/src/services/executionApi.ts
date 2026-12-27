@@ -12,6 +12,8 @@ export interface ExecutionRecord {
   total_count: number
   schedule_id?: string | null
   schedule_name?: string | null
+  // SSE 完成事件可附帶已確認存在的首份報告。
+  first_report_path?: string
 }
 
 export interface CaseResultItem {
@@ -78,9 +80,10 @@ export function isTerminalEvent(data: unknown): boolean {
   return !!event && TERMINAL_EVENTS.includes(event)
 }
 
-export function streamExecution(executionId: string, onEvent: (data: unknown) => void): EventSource {
+export function streamExecution(executionId: string, onEvent: (data: unknown) => void, includeResults = false): EventSource {
   // Token is now sent via HttpOnly cookie, no need to pass in URL
-  const evtSource = new EventSource(`/api/v1/executions/${executionId}/stream`, {
+  const query = includeResults ? '?include_results=true' : ''
+  const evtSource = new EventSource(`/api/v1/executions/${executionId}/stream${query}`, {
     withCredentials: true
   })
   let reconnecting = false

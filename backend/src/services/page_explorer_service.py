@@ -147,7 +147,18 @@ def validate_explore_url(url: str) -> str:
     try:
         infos = socket.getaddrinfo(parsed.hostname, None)
     except OSError:
-        raise ValueError("網址無法解析")
+        # 僅允許管理員指定的 HTTPS 站點交由受管代理解析。
+        trusted_host = os.getenv("EXPLORER_PROXY_HOST", "").lower()
+        if (
+            os.getenv("EXPLORER_PROXY_SERVER")
+            and parsed.scheme == "https"
+            and parsed.netloc.lower() == trusted_host
+            and "." in trusted_host
+            and all(part.isalnum() for part in trusted_host.split("."))
+            and trusted_host.split(".")[-1].isalpha()
+        ):
+            return url
+        raise ValueError("網址無法解析，請確認網域名稱及伺服器的網路存取設定")
     ips = {info[4][0] for info in infos}
     for ip in ips:
         try:
@@ -191,7 +202,11 @@ class PageExplorerService:
         from playwright.async_api import async_playwright
 
         self._pw = await async_playwright().start()
-        self._browser = await self._pw.chromium.launch(headless=True)
+        proxy = os.getenv("EXPLORER_PROXY_SERVER")
+        self._browser = await self._pw.chromium.launch(
+            headless=True, proxy={"server": proxy} if proxy else None,
+            executable_path=os.getenv("EXPLORER_CHROMIUM_PATH"),
+        )
         context = await self._browser.new_context(viewport=self.viewport)
         # 起始網址只檢查一次不夠：重導向、AI 點擊的連結、頁面內的 fetch 都可能連到內網，
         # 因此每個請求都重新檢查主機（含雲端 metadata 169.254.169.254）。
@@ -217,7 +232,7 @@ class PageExplorerService:
         if scheme in ("data", "blob", "about"):
             await route.continue_()
             return
-        host = urlparse(url).hostname or ""
+        host = f"{scheme}://{urlparse(url).netloc.lower()}"
         allowed = self._host_allowed.get(host)
         if allowed is None:
             try:
@@ -245,7 +260,12 @@ class PageExplorerService:
     async def goto(self, url: str) -> dict:
         validate_explore_url(url)
         page = self._require_page()
-        await page.goto(url, timeout=self.goto_timeout_ms, wait_until="domcontentloaded")
+        try:
+            await page.goto(url, timeout=self.goto_timeout_ms, wait_until="domcontentloaded")
+        except Exception as exc:
+            if "ERR_TUNNEL_CONNECTION_FAILED" in str(exc):
+                raise ValueError("代理伺服器無法連線至目標網站，請確認雲端網路允許該網域") from exc
+            raise
         try:
             await page.wait_for_load_state("networkidle", timeout=8000)
         except Exception:

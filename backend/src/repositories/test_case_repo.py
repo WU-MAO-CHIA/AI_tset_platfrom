@@ -162,7 +162,7 @@ class TestCaseRepository(BaseRepository[TestCase]):
             text("""
                 INSERT INTO case_number_sequences (prefix, last_number)
                 VALUES (:prefix, 1)
-                ON CONFLICT(prefix) DO UPDATE SET last_number = last_number + 1
+                ON CONFLICT(prefix) DO UPDATE SET last_number = case_number_sequences.last_number + 1
                 RETURNING last_number
             """),
             {"prefix": prefix}

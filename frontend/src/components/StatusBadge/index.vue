@@ -3,6 +3,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'StatusBadge' })
+
 import { computed } from 'vue'
 
 // 執行狀態對應的顏色與中文；顏色只在這裡決定，頁面不再各自定義

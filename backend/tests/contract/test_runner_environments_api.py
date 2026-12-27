@@ -1,9 +1,7 @@
 """spec 005 第一階段：執行環境管理 API 與執行時選擇環境。"""
 
 import importlib.util
-import threading
 import uuid
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -47,16 +45,13 @@ async def _headers_for(isolated_app, role):
 
 
 @pytest.fixture
-def agent_url():
+def agent_url(start_runner_server):
     spec = importlib.util.spec_from_file_location("runner_agent_contract", AGENT_PATH)
     agent = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(agent)
     agent.Handler.token = TOKEN
     agent.Handler.run_as = ""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_address[1]}"
-    server.shutdown()
+    return start_runner_server(agent.Handler)
 
 
 async def _create_env(client, **overrides):
@@ -159,20 +154,15 @@ class TestManage:
         r = await client.post(f"/api/v1/runner-environments/{good['id']}/check")
         assert r.status_code == 200 and r.json()["status"] == "online"
 
-    async def test_health_check_reports_locked_windows_desktop(self, client, monkeypatch):
+    async def test_health_check_reports_locked_windows_desktop(self, client, monkeypatch, start_runner_server):
         spec = importlib.util.spec_from_file_location("runner_agent_windows", AGENT_PATH)
         agent = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(agent)
         monkeypatch.setattr(agent, "IS_WINDOWS", True)
         monkeypatch.setattr(agent, "desktop_state", lambda: "locked")
         agent.Handler.token = TOKEN
-        server = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            env = await _create_env(client, kind="windows", url=f"http://127.0.0.1:{server.server_address[1]}")
-            assert env["status"] == "desktop_locked"
-        finally:
-            server.shutdown()
+        env = await _create_env(client, kind="windows", url=start_runner_server(agent.Handler))
+        assert env["status"] == "desktop_locked"
 
 
 class TestSelection:

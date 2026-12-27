@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '../../src/stores/authStore'
+import { useChecklistOverviewStore } from '../../src/stores/checklistOverviewStore'
 import ChecklistsPage from '../../src/pages/ChecklistsPage.vue'
 import * as checklistApiModule from '../../src/services/checklistApi'
 
@@ -22,6 +23,7 @@ const router = createRouter({
 
 describe('ChecklistsPage', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     setActivePinia(createPinia())
     // 建立按鈕只對 editor 以上顯示
     useAuthStore().role = 'editor'
@@ -34,6 +36,36 @@ describe('ChecklistsPage', () => {
       page: 1,
       page_size: 20,
     } as any)
+  })
+
+  it('先顯示預載的名稱，背景更新完成後換成最新資料', async () => {
+    const overview = useChecklistOverviewStore()
+    await overview.refresh()
+    const fresh = { items: [{ id: 'cl-1', name: '新版', created_by: 'tester' }], page: 1, page_size: 20, total: 1 }
+    vi.mocked(checklistApiModule.listChecklists).mockResolvedValueOnce(fresh)
+    const wrapper = mount(ChecklistsPage, { global: { plugins: [router] } })
+    expect(wrapper.get('.cl-name').text()).toContain('Sprint 1')
+    expect(wrapper.find('.loading').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.get('.cl-name').text()).toContain('新版')
+  })
+
+  it('預載尚未完成時進入頁面只發出一次請求', async () => {
+    const overview = useChecklistOverviewStore()
+    const pending = overview.refresh()
+    const wrapper = mount(ChecklistsPage, { global: { plugins: [router] } })
+    await pending
+    await flushPromises()
+    expect(checklistApiModule.listChecklists).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.cl-name').text()).toContain('Sprint 1')
+  })
+
+  it('清除登入狀態後忽略先前的預載結果', async () => {
+    const overview = useChecklistOverviewStore()
+    const pending = overview.refresh()
+    overview.clear()
+    await pending
+    expect(overview.firstPage).toBeUndefined()
   })
 
   it('renders page title', async () => {

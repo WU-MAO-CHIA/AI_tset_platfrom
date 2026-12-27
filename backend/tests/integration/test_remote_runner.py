@@ -3,7 +3,6 @@ import importlib.util
 import os
 import threading
 import zipfile
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -17,20 +16,17 @@ AGENT_PATH = Path(__file__).resolve().parents[3] / "runner" / "agent.py"
 
 
 @pytest.fixture
-def runner(monkeypatch):
+def runner(monkeypatch, start_runner_server):
     spec = importlib.util.spec_from_file_location("runner_agent", AGENT_PATH)
     agent = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(agent)
     agent.Handler.token = TOKEN
     agent.Handler.run_as = ""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), agent.Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     settings = get_settings()
     monkeypatch.setattr(settings, "execution_runner", "remote")
-    monkeypatch.setattr(settings, "runner_url", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setattr(settings, "runner_url", start_runner_server(agent.Handler))
     monkeypatch.setattr(settings, "runner_token", TOKEN)
-    yield agent
-    server.shutdown()
+    return agent
 
 
 async def test_trial_run_executes_on_runner(runner, tmp_path):

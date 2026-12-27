@@ -17,7 +17,7 @@
     <section v-if="activeTab === 'users'" class="tab-content">
       <div class="section-toolbar">
         <h2>帳號管理</h2>
-        <button class="btn-primary" @click="showCreateUser = true">新增帳號</button>
+        <button class="btn-primary" @click="openCreateUser">新增帳號</button>
       </div>
 
       <table class="data-table responsive-table">
@@ -52,35 +52,43 @@
 
       <!-- 新增帳號 modal -->
       <div v-if="showCreateUser" class="modal-overlay" @click.self="showCreateUser = false">
-        <div class="modal">
+        <form class="modal" @submit.prevent="submitCreateUser">
           <h3>新增帳號</h3>
-          <div class="field"><label>帳號</label><input v-model="newUser.username" /></div>
-          <div class="field"><label>密碼</label><input v-model="newUser.password" type="password" /></div>
+          <div class="field"><label for="create-username">帳號</label><input id="create-username" v-model="newUser.username" autocomplete="off" /></div>
           <div class="field">
-            <label>角色</label>
-            <select v-model="newUser.role">
+            <label for="create-password">密碼</label>
+            <input id="create-password" v-model="newUser.password" type="password" autocomplete="new-password" aria-describedby="create-password-hint" />
+            <small id="create-password-hint" class="hint">至少 8 個字元</small>
+          </div>
+          <div class="field">
+            <label for="create-role">角色</label>
+            <select id="create-role" v-model="newUser.role">
               <option>admin</option><option>editor</option><option>viewer</option>
             </select>
           </div>
-          <p v-if="userError" class="error-msg">{{ userError }}</p>
+          <p v-if="userError" class="error-msg" role="alert">{{ userError }}</p>
           <div class="modal-actions">
-            <button @click="showCreateUser = false">取消</button>
-            <button class="btn-primary" @click="submitCreateUser">建立</button>
+            <button type="button" @click="showCreateUser = false">取消</button>
+            <button type="submit" class="btn-primary">建立</button>
           </div>
-        </div>
+        </form>
       </div>
 
       <!-- 重設密碼 modal -->
       <div v-if="resetPwTarget" class="modal-overlay" @click.self="resetPwTarget = null">
-        <div class="modal">
+        <form class="modal" @submit.prevent="submitResetPw">
           <h3>重設密碼 — {{ resetPwTarget.username }}</h3>
-          <div class="field"><label>新密碼</label><input v-model="newPassword" type="password" /></div>
-          <p v-if="userError" class="error-msg">{{ userError }}</p>
-          <div class="modal-actions">
-            <button @click="resetPwTarget = null">取消</button>
-            <button class="btn-primary" @click="submitResetPw">確認</button>
+          <div class="field">
+            <label for="reset-password">新密碼</label>
+            <input id="reset-password" v-model="newPassword" type="password" autocomplete="new-password" aria-describedby="reset-password-hint" />
+            <small id="reset-password-hint" class="hint">至少 8 個字元</small>
           </div>
-        </div>
+          <p v-if="userError" class="error-msg" role="alert">{{ userError }}</p>
+          <div class="modal-actions">
+            <button type="button" @click="resetPwTarget = null">取消</button>
+            <button type="submit" class="btn-primary">確認</button>
+          </div>
+        </form>
       </div>
     </section>
 
@@ -193,10 +201,27 @@ async function loadUsers() {
   users.value = await adminApi.listUsers()
 }
 
-async function submitCreateUser() {
+function openCreateUser() {
   userError.value = ''
+  showCreateUser.value = true
+}
+
+function passwordError(password: string): string {
+  if ([...password].length < 8) return '密碼至少需要 8 個字元'
+  if (new TextEncoder().encode(password).length > 72) return '密碼最多可使用 72 個 UTF-8 位元組'
+  return ''
+}
+
+async function submitCreateUser() {
+  const username = newUser.value.username.trim()
+  if (!username || [...username].length > 64) {
+    userError.value = '帳號需為 1–64 個字元'
+    return
+  }
+  userError.value = passwordError(newUser.value.password)
+  if (userError.value) return
   try {
-    await adminApi.createUser(newUser.value)
+    await adminApi.createUser({ ...newUser.value, username })
     showCreateUser.value = false
     newUser.value = { username: '', password: '', role: 'viewer' }
     await loadUsers()
@@ -222,7 +247,8 @@ function openResetPw(u: UserRecord) {
 }
 
 async function submitResetPw() {
-  userError.value = ''
+  userError.value = passwordError(newPassword.value)
+  if (userError.value) return
   try {
     await adminApi.updateUser(resetPwTarget.value!.id, { new_password: newPassword.value })
     resetPwTarget.value = null

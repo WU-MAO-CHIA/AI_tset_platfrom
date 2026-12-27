@@ -12,6 +12,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'ConfirmDialog' })
+
 import { nextTick, ref, watch } from 'vue'
 import { confirmState as state, resolveConfirm as answer } from '../../composables/useConfirm'
 

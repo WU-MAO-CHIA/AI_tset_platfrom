@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request
@@ -10,6 +12,7 @@ from sqlalchemy import delete, select, update
 
 # Import all models to register them with SQLAlchemy mapper before any query
 from src.models import test_case, test_data, media_attachment, test_checklist, checklist_item, execution_record, execution_event, execution_schedule, db_connection, automation_code, case_result, execution_media, case_chat_message, robot_script, user, system_category, app_setting, runner_environment  # noqa: F401
+from src.core.config import Settings
 from src.models.case_result import CaseResult
 from src.models.execution_event import ExecutionEvent
 from src.models.execution_media import ExecutionMedia
@@ -17,7 +20,42 @@ from src.models.execution_record import ExecutionRecord
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="AutoTest Platform", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    from src.core.config import get_settings
+    from src.execution.worker import get_worker
+    from src.scheduling.runner import get_schedule_runner
+    from src.services.notification_service import notification_loop, webhook_enabled
+    from src.services.runner_environment_service import get_health_monitor
+
+    settings = get_settings()
+    _check_startup_settings(settings)
+    # 先將重啟前的 running 標為 interrupted，再讓 worker 領取 pending 工作。
+    await _recover_executions()
+    services = [get_worker()]
+    if settings.schedule_enabled:
+        services.append(get_schedule_runner())
+    if settings.runner_health_check_enabled:
+        services.append(get_health_monitor())
+
+    async with AsyncExitStack() as stack:
+        for service in services:
+            service.start()
+            stack.push_async_callback(service.stop)
+
+        tasks = [asyncio.create_task(_cleanup_execution_artifacts())]
+        try:
+            if webhook_enabled():
+                tasks.append(asyncio.create_task(notification_loop()))
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+app = FastAPI(title="AutoTest Platform", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -171,11 +209,9 @@ async def _cleanup_execution_artifacts() -> None:
                 logger.exception("Checklist report cleanup failed")
 
 
-@app.on_event("startup")
-async def startup_event() -> None:
+def _check_startup_settings(settings: Settings) -> None:
     import os
-    from src.core.config import get_settings
-    settings = get_settings()
+
     os.makedirs(settings.execution_reports_dir, exist_ok=True)
     # 啟動期弱配置檢查：prod 直接拒絕啟動，dev/test 僅警告（避免誤傷本地開發）。
     if settings.app_env == "prod":
@@ -188,36 +224,6 @@ async def startup_event() -> None:
             logger.warning("Using a default or example JWT_SECRET_KEY — set a strong value via .env for any shared deployment")
         if settings.is_default_admin_password():
             logger.warning("Using default ADMIN_PASSWORD — change it via .env")
-    await _recover_executions()
-    # 恢復程序之後才開啟 worker：重啟前的 running 已標為 interrupted，pending 會依序被領取
-    from src.execution.worker import get_worker
-    get_worker().start()
-    # 排程只負責在時間到時排入佇列（spec 004），實際執行仍由上面的 worker 處理
-    if settings.schedule_enabled:
-        from src.scheduling.runner import get_schedule_runner
-        get_schedule_runner().start()
-    if settings.runner_health_check_enabled:
-        from src.services.runner_environment_service import get_health_monitor
-        get_health_monitor().start()
-    from src.services.notification_service import notification_loop, webhook_enabled
-    if webhook_enabled():
-        app.state.notification_task = asyncio.create_task(notification_loop())
-    asyncio.create_task(_cleanup_execution_artifacts())
-
-
-@app.on_event("shutdown")
-async def shutdown_event() -> None:
-    from src.execution.worker import get_worker
-    from src.scheduling.runner import get_schedule_runner
-    from src.services.runner_environment_service import get_health_monitor
-    notification_task = getattr(app.state, "notification_task", None)
-    if notification_task is not None:
-        notification_task.cancel()
-        await asyncio.gather(notification_task, return_exceptions=True)
-        app.state.notification_task = None
-    await get_health_monitor().stop()
-    await get_schedule_runner().stop()
-    await get_worker().stop()
 
 
 async def _recover_executions() -> None:

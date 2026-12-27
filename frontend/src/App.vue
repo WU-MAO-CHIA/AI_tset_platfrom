@@ -29,12 +29,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useAuthStore } from './stores/authStore'
+import { useChecklistOverviewStore } from './stores/checklistOverviewStore'
 
 const menuOpen = ref(false)
 const authStore = useAuthStore()
+const overview = useChecklistOverviewStore()
+watch(() => authStore.token, token => {
+  overview.clear()
+  // 不阻塞登入，預載失敗時進入清單頁會再試一次。
+  if (token) void overview.refresh().catch(() => {})
+}, { immediate: true })
 const route = useRoute()
 const isLoginPage = computed(() => route.path === '/login')
 

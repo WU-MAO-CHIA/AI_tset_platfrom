@@ -3,9 +3,11 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'RFCodeEditor' })
+
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import * as monaco from 'monaco-editor'
-import loader from '@monaco-editor/loader'
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 
 const props = defineProps<{
   modelValue: string
@@ -86,9 +88,10 @@ async function registerRobotFrameworkLanguage() {
 
 async function initEditor() {
   if (!editorContainer.value || isEditorReady) return
+  window.MonacoEnvironment ??= { getWorker: () => new EditorWorker() }
 
-  await loader.init()
   await registerRobotFrameworkLanguage()
+  if (!editorContainer.value) return
 
   editor = monaco.editor.create(editorContainer.value, {
     value: props.modelValue,

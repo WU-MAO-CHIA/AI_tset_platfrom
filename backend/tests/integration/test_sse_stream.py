@@ -14,6 +14,8 @@ Regression tests for:
    instead of a clear 422.
 """
 
+import asyncio
+import json
 import os
 import uuid
 
@@ -211,6 +213,82 @@ class TestStreamFromDb:
         import src.api.executions as executions_api
 
         monkeypatch.setattr(executions_api, "_SSE_POLL_INTERVAL_SEC", 0.01)
+
+    async def test_completion_includes_committed_results_only_when_requested(self, client, token, test_db):
+        await _seed_running_with_events(test_db, [
+            {"event": "execution_completed", "execution_id": "exec-run", "status": "completed", "__done__": True},
+        ])
+        async with test_db() as session:
+            await session.execute(text(
+                "UPDATE execution_records SET status='completed', passed_count=1 WHERE id='exec-run'"
+            ))
+            session.add(case_result.CaseResult(
+                execution_id="exec-run", test_case_id="case-1", status="passed", elapsed_ms=3960,
+            ))
+            await session.commit()
+        client.cookies.set("access_token", token)
+        path = "/api/v1/executions/exec-run"
+        plain = await client.get(path + "/stream")
+        assert '"items"' not in plain.text
+        response = await client.get(path + "/stream?include_results=true")
+        terminal = json.loads(response.text.strip().splitlines()[-1].removeprefix("data: "))
+        headers = {"Authorization": f"Bearer {token}"}
+        assert terminal["execution"] == (await client.get(path, headers=headers)).json()
+        assert terminal["items"] == (await client.get(path + "/results", headers=headers)).json()["items"]
+        assert terminal["items"][0]["elapsed_ms"] == 3960
+        assert "__done__" not in terminal
+
+    async def test_snapshot_checks_first_case_and_parallel_fallback(self, client, token, test_db, tmp_path, monkeypatch):
+        from src.core.config import get_settings
+
+        monkeypatch.setattr(get_settings(), "execution_reports_dir", str(tmp_path))
+        await _seed_running_with_events(test_db, [
+            {"event": "execution_completed", "execution_id": "exec-run", "status": "completed", "__done__": True},
+        ])
+        async with test_db() as session:
+            session.add(test_checklist.TestChecklist(id="cl-1", name="Report", created_by="stream_tester"))
+            await session.flush()
+            await session.execute(text(
+                "UPDATE execution_records SET status='completed', checklist_id='cl-1', source_case_id=NULL, execution_type='checklist',"
+                " parallel_mode=1, passed_count=1 WHERE id='exec-run'"
+            ))
+            session.add(case_result.CaseResult(execution_id="exec-run", test_case_id="case-1", status="passed"))
+            await session.commit()
+        client.cookies.set("access_token", token)
+
+        async def first_path():
+            response = await client.get("/api/v1/executions/exec-run/stream?include_results=true")
+            terminal = json.loads(response.text.strip().splitlines()[-1].removeprefix("data: "))
+            return terminal["execution"].get("first_report_path")
+
+        assert await first_path() is None
+        root = tmp_path / "exec-run"
+        (root / "ZZZTEST-001").mkdir(parents=True)
+        (root / "report.html").write_text("parallel")
+        assert await first_path() == "report.html"
+        (root / "ZZZTEST-001" / "report.html").write_text("individual")
+        assert await first_path() == "ZZZTEST-001/report.html"
+
+    async def test_commit_between_query_and_wait_wakes_stream(self, client, token, test_db, monkeypatch):
+        import src.api.executions as api
+        from src.execution.events import EventSink, next_event_signal
+
+        await _seed_running_with_events(test_db, [])
+        original = api.fetch_events_after
+        other = next_event_signal("exec-other")
+
+        async def write_after_read(session, execution_id, after_id):
+            rows = await original(session, execution_id, after_id)
+            if not rows:
+                await EventSink(execution_id).emit({"event": "execution_completed", "__done__": True})
+            return rows
+
+        monkeypatch.setattr(api, "_SSE_POLL_INTERVAL_SEC", 60)
+        monkeypatch.setattr(api, "fetch_events_after", write_after_read)
+        client.cookies.set("access_token", token)
+        response = await asyncio.wait_for(client.get("/api/v1/executions/exec-run/stream"), timeout=3)
+        assert _data_lines(response.text) == ["execution_started", "execution_completed"]
+        assert not other.is_set()
 
     async def test_replays_stored_events_until_done(self, client, token, test_db):
         await _seed_running_with_events(test_db, [

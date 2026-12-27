@@ -1,4 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import ChecklistsPage from '../pages/ChecklistsPage.vue'
+import ExecutionPage from '../pages/ExecutionPage.vue'
+import ResultPage from '../pages/ResultPage.vue'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -32,7 +35,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/checklists',
     name: 'Checklists',
-    component: () => import('../pages/ChecklistsPage.vue'),
+    component: ChecklistsPage,
     meta: { requiresAuth: true },
   },
   {
@@ -56,13 +59,13 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/executions/:id',
     name: 'Execution',
-    component: () => import('../pages/ExecutionPage.vue'),
+    component: ExecutionPage,
     meta: { requiresAuth: true },
   },
   {
     path: '/results/:id',
     name: 'Result',
-    component: () => import('../pages/ResultPage.vue'),
+    component: ResultPage,
     meta: { requiresAuth: true },
   },
   {

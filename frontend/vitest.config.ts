@@ -5,11 +5,11 @@ import { resolve } from 'path'
 export default defineConfig({
   plugins: [vue()],
   resolve: {
-    alias: {
-      '@': resolve(__dirname, 'src'),
-      'monaco-editor': resolve(__dirname, 'tests/__mocks__/monaco-editor.ts'),
-      '@monaco-editor/loader': resolve(__dirname, 'tests/__mocks__/monaco-editor-loader.ts'),
-    },
+    alias: [
+      { find: '@', replacement: resolve(__dirname, 'src') },
+      { find: /^monaco-editor$/, replacement: resolve(__dirname, 'tests/__mocks__/monaco-editor.ts') },
+      { find: '@monaco-editor/loader', replacement: resolve(__dirname, 'tests/__mocks__/monaco-editor-loader.ts') },
+    ],
   },
   test: {
     environment: 'jsdom',
