@@ -5,6 +5,7 @@ on:
     branches: [windows-notepadpp-smoke]
     paths:
       - .github/workflows/notepadpp.yml
+      - .github/scripts/RobotAnnotations.py
       - runner/examples/notepadpp.robot
   workflow_dispatch:
 
@@ -42,12 +43,15 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $app
           "NOTEPADPP_EXE=$(Join-Path $app 'notepad++.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Test the Windows desktop with FlaUI
+        env:
+          PYTHONUTF8: "1"
         run: |
           $suite = Resolve-Path 'examples/notepadpp.robot'
+          $listener = Resolve-Path '../.github/scripts/RobotAnnotations.py'
           $report = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'notepadpp-report')
           # FlaUI's helper process can fall back to the working directory for screenshots.
           Set-Location -LiteralPath $report.FullName
-          python -m robot --exitonerror --outputdir . $suite.Path
+          python -m robot --console quiet --listener $listener.Path --exitonerror --outputdir . $suite.Path
       - name: Show the Robot result and check saved artifacts
         if: always()
         shell: python
@@ -61,12 +65,15 @@ jobs:
               raise SystemExit("Robot did not produce output.xml")
           root = ElementTree.parse(folder / "output.xml")
           error = root.find("./errors/msg[@level='ERROR']")
-          status = root.find("./suite/test/status")
-          if error is not None or status is None or status.get("status") != "PASS":
-              failure = error if error is not None else status
-              message = failure.text if failure is not None else None
-              detail = (message or "No test result").replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print(f"::error title=Robot Framework::{detail[:2000]}")
+          if error is not None:
+              detail = (error.text or "Robot Framework error")[:2000]
+              detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Robot Framework::{detail}")
+              raise SystemExit(1)
+          tests = root.findall(".//test")
+          if not tests:
+              raise SystemExit("Robot did not produce any test results")
+          if len(root.findall(".//test/status[@status='PASS']")) != len(tests):
               raise SystemExit(1)
           files = list(folder.glob("autotest-*.txt"))
           if len(files) != 1 or files[0].read_text(encoding="utf-8-sig") != "hello from autotest":
