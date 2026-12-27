@@ -1,0 +1,53 @@
+name: Notepad++ desktop test
+
+on:
+  push:
+    branches: [windows-notepadpp-smoke]
+    paths:
+      - .github/workflows/notepadpp.yml
+      - runner/examples/notepadpp.robot
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notepadpp:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: runner
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+      - name: Install Robot Framework and FlaUI
+        run: python -m pip install -r requirements-windows.txt
+      - name: Download and verify Notepad++ 8.9.9.1 portable x64
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'notepadpp.zip'
+          $app = Join-Path $env:RUNNER_TEMP 'notepadpp'
+          $url = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
+          if ($hash -ne 'cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779') {
+            throw 'Notepad++ archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $app
+          "NOTEPADPP_EXE=$(Join-Path $app 'notepad++.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Test the Windows desktop with FlaUI
+        run: python -m robot --outputdir "${{ runner.temp }}/notepadpp-report" examples/notepadpp.robot
+      - name: Save Robot Framework report, screenshot and text file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notepadpp-report
+          path: ${{ runner.temp }}/notepadpp-report
+          retention-days: 7
+          if-no-files-found: warn
