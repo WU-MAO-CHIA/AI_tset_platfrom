@@ -1,0 +1,2 @@
+# 舊版部署路徑沿用目前的後端依賴，避免維護兩份版本清單。
+-r ../../backend/requirements.txt

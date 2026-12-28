@@ -6,6 +6,7 @@ alembic==1.18.4
 python-multipart==0.0.31
 aiofiles==25.1.0
 httpx==0.28.1
+anyio==4.14.2
 openpyxl==3.1.5
 robotframework==7.4.2
 robotframework-browser==20.0.0

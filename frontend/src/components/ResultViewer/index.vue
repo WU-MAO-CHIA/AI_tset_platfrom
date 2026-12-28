@@ -19,7 +19,7 @@
       </div>
 
       <div v-if="result.media && result.media.length > 0" class="media-list">
-        <template v-for="m in result.media" :key="m.file_path">
+        <template v-for="(m, index) in result.media" :key="m.file_path ?? index">
           <img
             v-if="m.media_type === 'screenshot' && m.file_path"
             :src="`/api/v1/${m.file_path}`"
