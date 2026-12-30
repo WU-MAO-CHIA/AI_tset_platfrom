@@ -1,25 +1,25 @@
 <template>
   <section>
     <h2>CI/CD 憑證</h2>
-    <p>憑證可觸發這份清單，並讀取該憑證建立的執行結果。</p>
+    <p class="muted">憑證可觸發這份清單，並讀取該憑證建立的執行結果。</p>
     <form class="token-form" @submit.prevent="create">
       <label>名稱<input v-model.trim="name" maxlength="100" required /></label>
       <label>有效天數<input v-model.number="days" type="number" min="1" max="365" required /></label>
-      <button type="submit" :disabled="working">建立憑證</button>
+      <button class="btn-primary" type="submit" :disabled="working">建立憑證</button>
     </form>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p class="error-text" v-if="error" role="alert">{{ error }}</p>
     <div v-if="createdToken" class="token-secret" role="status">
       <label>僅顯示一次，請存入 CI 的機密變數。<input :value="createdToken" readonly autocomplete="off" spellcheck="false" /></label>
       <button type="button" @click="createdToken = ''">已保存</button>
     </div>
-    <table v-if="tokens.length">
-      <thead><tr><th>名稱</th><th>到期</th><th>狀態</th><th>操作</th></tr></thead>
+    <table class="data-table responsive-table" v-if="tokens.length">
+      <thead><tr><th>名稱</th><th>到期</th><th>狀態</th><th class="align-end">操作</th></tr></thead>
       <tbody>
         <tr v-for="token in tokens" :key="token.id">
-          <td>{{ token.name }}</td>
-          <td>{{ formatDateTime(token.expires_at) }}</td>
-          <td>{{ token.revoked_at ? '已撤銷' : Date.parse(token.expires_at) <= Date.now() ? '已到期' : '有效' }}</td>
-          <td><button v-if="!token.revoked_at" type="button" :disabled="working" @click="revoke(token)">撤銷</button></td>
+          <td class="cell-title">{{ token.name }}</td>
+          <td data-label="到期" class="mono">{{ formatDateTime(token.expires_at) }}</td>
+          <td data-label="狀態"><span class="badge" :class="{ 'badge-pass': !token.revoked_at && Date.parse(token.expires_at) > Date.now() }">{{ token.revoked_at ? '已撤銷' : Date.parse(token.expires_at) <= Date.now() ? '已到期' : '有效' }}</span></td>
+          <td class="cell-actions align-end"><button class="btn-danger btn-sm" v-if="!token.revoked_at" type="button" :disabled="working" @click="revoke(token)">撤銷</button></td>
         </tr>
       </tbody>
     </table>
@@ -91,8 +91,10 @@ onMounted(() => run(load, '無法載入 CI 憑證'))
 
 <style scoped>
 .token-form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+p { margin-bottom: 12px; }
+input, label { min-width: 0; max-width: 100%; }
 label { display: grid; gap: .5rem; }
 .token-secret { display: grid; gap: .5rem; max-width: 40rem; margin: .75rem 0; }
-table { width: 100%; margin-top: 1rem; border-collapse: collapse; text-align: left; }
-td, th { padding: .5rem; border-bottom: 1px solid var(--border, #ddd); }
+table { margin-top: 16px; }
+.token-secret input { font-family: var(--font-mono); }
 </style>

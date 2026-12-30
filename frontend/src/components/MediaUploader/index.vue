@@ -2,6 +2,10 @@
   <div class="media-uploader">
     <div
       class="upload-area"
+      role="button"
+      tabindex="0"
+      @keydown.enter.prevent="fileInput?.click()"
+      @keydown.space.prevent="fileInput?.click()"
       :class="{ 'drag-over': isDragging }"
       @dragover.prevent="isDragging = true"
       @dragleave.prevent="isDragging = false"
@@ -14,7 +18,7 @@
     </div>
 
     <div class="url-input">
-      <input v-model="urlInput" type="url" placeholder="或輸入網址" @keyup.enter="addUrl" />
+      <input v-model="urlInput" type="url" aria-label="附件網址" placeholder="或輸入網址" @keydown.enter.prevent="addUrl" />
       <button type="button" :disabled="!urlInput" @click="addUrl">加入網址</button>
     </div>
 
@@ -172,14 +176,16 @@ defineExpose({ flushPending })
 </script>
 
 <style scoped>
-.upload-area { border: 2px dashed #ccc; padding: 20px; text-align: center; cursor: pointer; }
-.drag-over { border-color: var(--brand-strong); background: var(--brand-soft); }
+.upload-area { border: 1px dashed #96a8c3; background: var(--paper); border-radius: var(--radius); padding: 20px; text-align: center; cursor: pointer; }
+.upload-area:hover, .drag-over { border-color: var(--brand-strong); background: var(--brand-soft); }
 .hidden { display: none; }
-.hint { font-size: 12px; color: #888; }
+.hint { font-size: 12px; color: var(--ink-muted); }
 .url-input { display: flex; gap: 8px; margin-top: 8px; }
-.url-input input { flex: 1; padding: 4px 8px; border: 1px solid #ccc; }
+.url-input input { flex: 1; min-width: 0; }
 .attachment-list { list-style: none; padding: 0; margin-top: 8px; }
 .attachment-list li { display: flex; justify-content: space-between; padding: 4px; border-bottom: 1px solid #eee; }
+.attachment-list span { overflow-wrap: anywhere; }
+.attachment-list button { flex-shrink: 0; }
 .pending { color: #b45309; font-style: normal; font-size: 12px; margin-left: 6px; }
 .error { color: red; font-size: 13px; }
 </style>

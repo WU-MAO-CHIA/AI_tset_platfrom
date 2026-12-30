@@ -34,6 +34,31 @@ const ITEMS = [
 describe('ResultPage', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('篩選異常案例，快速切換報告時只顯示最後所選案例的原因', async () => {
+    const items = [
+      ...ITEMS,
+      { ...ITEMS[0], id: 'cr-2', case_number: 'MMA-002', status: 'passed', failure_message: null },
+      { ...ITEMS[0], id: 'cr-3', case_number: 'MMA-003', status: 'failed', failure_message: '查詢逾時' },
+    ]
+    vi.mocked(executionApiModule.getExecution).mockResolvedValue({ ...EXECUTION, source_case_id: null, checklist_id: 'cl-1' })
+    vi.mocked(executionApiModule.getExecutionResults).mockResolvedValue({ items, total: 3 })
+    const check = vi.mocked(executionApiModule.getRfReportStatus)
+    check.mockResolvedValue({ available: false })
+    const wrapper = mount(ResultPage)
+    await flushPromises()
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(wrapper.get('tbody').text()).not.toContain('MMA-002')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    let resolveEarlier!: (value: { available: boolean }) => void
+    check.mockImplementationOnce(() => new Promise(resolve => { resolveEarlier = resolve }))
+    await wrapper.get('select').setValue('MMA-002')
+    await wrapper.get('select').setValue('MMA-003')
+    resolveEarlier({ available: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid=rf-report-missing]').text()).toContain('查詢逾時')
+    expect(wrapper.find('iframe').exists()).toBe(false)
+  })
+
   function mockTerminal(status = 'failed') {
     vi.mocked(executionApiModule.getExecution).mockResolvedValue({ ...EXECUTION, status } as any)
     vi.mocked(executionApiModule.getExecutionResults).mockResolvedValue({ items: ITEMS, total: 1 } as any)

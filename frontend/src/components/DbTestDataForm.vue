@@ -12,7 +12,7 @@
           </option>
         </select>
       </label>
-      <label>唯讀 SQL<textarea v-model.trim="source.sql" rows="4" maxlength="20000" required /></label>
+      <label>唯讀 SQL<textarea class="sql-input" spellcheck="false" v-model.trim="source.sql" rows="4" maxlength="20000" required /></label>
       <label>執行筆數上限<input v-model.number="source.row_limit" type="number" min="1" max="30" required /></label>
       <div v-for="(mapping, index) in mappings" :key="index" class="mapping">
         <label>查詢欄位<input v-model.trim="mapping.column" required maxlength="128" /></label>
@@ -20,10 +20,10 @@
         <button v-if="mappings.length > 1" type="button" @click="mappings.splice(index, 1)">移除欄位</button>
       </div>
       <div class="actions">
-        <button type="button" :disabled="mappings.length >= 25" @click="mappings.push(emptyMapping())">新增欄位</button>
-        <button type="submit">儲存測資設定</button>
-        <button type="button" @click="validate($event)">驗證查詢</button>
-        <button v-if="saved" type="button" @click="clear">停用動態測資</button>
+        <button class="btn-secondary" type="button" :disabled="mappings.length >= 25" @click="mappings.push(emptyMapping())">新增欄位</button>
+        <button class="btn-primary" type="submit">儲存測資設定</button>
+        <button class="btn-secondary" type="button" @click="validate($event)">驗證查詢</button>
+        <button class="btn-danger" v-if="saved" type="button" @click="clear">停用動態測資</button>
       </div>
     </fieldset>
     <p v-if="message" role="status">{{ message }}</p>
@@ -129,8 +129,11 @@ async function clear() {
 </script>
 
 <style scoped>
-.db-data-form fieldset, .db-data-form label { display: grid; gap: .5rem; }
+.db-data-form fieldset { display: grid; gap: 16px; min-width: 0; }
+.db-data-form label { display: grid; gap: 6px; min-width: 0; }
+.db-data-form :is(input, textarea, select) { min-width: 0; max-width: 100%; }
+.mapping label { flex: 1 1 180px; }
 .db-data-form fieldset { border: 0; padding: 0; margin: 0; }
 .mapping, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
-.db-data-form [role='alert'] { color: var(--color-error, #ae2424); }
+.db-data-form [role='alert'] { color: var(--fail); }
 </style>

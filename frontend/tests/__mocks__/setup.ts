@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-// Global mock for monaco-editor is handled via alias in vitest.config.ts
+vi.mock('@/components/RFCodeEditor/monaco', () => import('./monaco-editor'))
 // This file ensures mocks are available globally
 // jsdom 的 Blob/File 沒有 arrayBuffer()（rfUpload.decodeFileContent 會用到），以 FileReader 補上
 if (typeof Blob !== 'undefined' && !Blob.prototype.arrayBuffer) {

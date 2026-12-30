@@ -1,56 +1,51 @@
 <template>
   <div class="case-list">
-    <div class="filters">
-      <input v-model="filters.keyword" placeholder="搜尋名稱..." @input="onFilterChange" />
-      <select v-model="filters.system_category" @change="onFilterChange">
+    <ListToolbar v-model="filters.keyword" label="搜尋案例名稱" :total="failed || loading ? undefined : total"
+      @update:model-value="search">
+      <select v-model="filters.system_category" aria-label="系統別" @change="search">
         <option value="">全部系統別</option>
         <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
       </select>
-    </div>
+    </ListToolbar>
 
-    <table v-if="!loading && cases.length" class="data-table responsive-table case-table">
+    <table v-if="!failed && cases.length" class="data-table responsive-table case-table" :aria-busy="loading">
       <thead>
         <tr>
-          <th class="sortable" @click="toggleSort('case_number')">
-            編號 <span class="sort-indicator">{{ sortIndicator('case_number') }}</span>
-          </th>
-          <th class="sortable" @click="toggleSort('name')">
-            名稱 <span class="sort-indicator">{{ sortIndicator('name') }}</span>
-          </th>
-          <th class="sortable" @click="toggleSort('system_category')">
-            系統別 <span class="sort-indicator">{{ sortIndicator('system_category') }}</span>
-          </th>
-          <th class="sortable" @click="toggleSort('version')">
-            版本 <span class="sort-indicator">{{ sortIndicator('version') }}</span>
-          </th>
-          <th class="sortable" @click="toggleSort('updated_at')">
-            更新時間 <span class="sort-indicator">{{ sortIndicator('updated_at') }}</span>
-          </th>
-          <th v-if="authStore.isEditor">操作</th>
+          <SortHeader v-for="(label, key) in columns" :key="key" :active="sortBy === key"
+            :order="order" @sort="toggleSort(key)">{{ label }}</SortHeader>
+          <th v-if="authStore.isEditor" class="actions-heading">操作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="c in cases" :key="c.id" @click="$emit('select', c)" class="clickable">
           <td data-label="編號" class="case-number">{{ c.case_number }}</td>
-          <td class="cell-title">{{ c.name }}</td>
+          <td class="cell-title">
+            <RouterLink :to="`/cases/${c.id}`" @click.stop>{{ c.name }}</RouterLink>
+          </td>
           <td data-label="系統別">{{ c.system_category || '-' }}</td>
-          <td data-label="版本">v{{ c.version }}</td>
-          <td data-label="更新時間">{{ formatDate(c.updated_at) }}</td>
+          <td class="version" data-label="版本">v{{ c.version }}</td>
+          <td data-label="更新時間" class="muted">{{ formatDate(c.updated_at) }}</td>
           <td v-if="authStore.isEditor" class="cell-actions row-actions">
-            <button class="btn-secondary" @click.stop="$emit('edit', c)">編輯</button>
-            <button class="btn-danger" @click.stop="$emit('delete', c)">刪除</button>
+            <button class="edit" :aria-label="`編輯 ${c.name}`" title="編輯" @click.stop="$emit('edit', c)">
+              <AppIcon name="edit" :size="17" />
+            </button>
+            <button class="remove" :aria-label="`刪除 ${c.name}`" title="刪除" @click.stop="$emit('delete', c)">
+              <AppIcon name="trash" :size="17" />
+            </button>
           </td>
         </tr>
       </tbody>
     </table>
 
-    <p v-else-if="!loading && !cases.length" class="empty-state">沒有符合條件的測試案例，試著調整搜尋或系統別。</p>
-    <p v-if="loading" class="empty-state">載入中...</p>
+    <ListPlaceholder v-else subject="測試案例" :loading="loading" :failed="failed"
+      :filtered="!!(filters.keyword || filters.system_category)" @retry="load" @reset="resetFilters">
+      {{ authStore.isEditor ? '選擇「建立案例」來新增第一個測試案例。' : '建立後的案例會顯示在這裡。' }}
+    </ListPlaceholder>
 
-    <div class="pagination" v-if="total > pageSize">
-      <button :disabled="page <= 1" @click="page--; load()">上一頁</button>
-      <span>第 {{ page }} 頁 / 共 {{ Math.ceil(total / pageSize) }} 頁（{{ total }} 筆）</span>
-      <button :disabled="page * pageSize >= total" @click="page++; load()">下一頁</button>
+    <div class="pagination" v-if="!failed && total > pageSize">
+      <button :disabled="loading || page <= 1" @click="page--; load()">上一頁</button>
+      <span>第 {{ page }} 頁 / 共 {{ Math.ceil(total / pageSize) }} 頁</span>
+      <button :disabled="loading || page * pageSize >= total" @click="page++; load()">下一頁</button>
     </div>
   </div>
 </template>
@@ -61,6 +56,12 @@ import { caseApi, type TestCaseSummary } from '../../services/caseApi'
 import { formatDate } from '../../utils/format'
 import { useAuthStore } from '../../stores/authStore'
 
+import { usePagedList } from '../../composables/usePagedList'
+import ListToolbar from '../ListToolbar.vue'
+import ListPlaceholder from '../ListPlaceholder.vue'
+import SortHeader from '../SortHeader.vue'
+import AppIcon from '../AppIcon.vue'
+
 const authStore = useAuthStore()
 
 defineEmits<{
@@ -69,57 +70,24 @@ defineEmits<{
   (e: 'delete', c: TestCaseSummary): void
 }>()
 
-const cases = ref<TestCaseSummary[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
-const loading = ref(false)
-const categories = ref<string[]>([])
-
-const filters = reactive({ keyword: '', system_category: '' })
-const sortBy = ref('created_at')
-const sortOrder = ref<'asc' | 'desc'>('desc')
-
-let debounceTimer: ReturnType<typeof setTimeout>
-function onFilterChange() {
-  clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => { page.value = 1; load() }, 300)
+const columns = {
+  case_number: '編號', name: '名稱', system_category: '系統別', version: '版本', updated_at: '更新時間',
 }
+const categories = ref<string[]>([])
+const filters = reactive({ keyword: '', system_category: '' })
+const { items: cases, total, page, pageSize, sortBy, order, loading, failed, load, search, toggleSort } =
+  usePagedList(async query => (await caseApi.listCases({
+    ...query,
+    keyword: filters.keyword || undefined,
+    system_category: filters.system_category || undefined,
+  })).data)
 
-function toggleSort(col: string) {
-  if (sortBy.value === col) {
-    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
-  } else {
-    sortBy.value = col
-    sortOrder.value = 'asc'
-  }
+function resetFilters() {
+  filters.keyword = ''
+  filters.system_category = ''
   page.value = 1
   load()
 }
-
-function sortIndicator(col: string): string {
-  if (sortBy.value !== col) return ''
-  return sortOrder.value === 'asc' ? '↑' : '↓'
-}
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await caseApi.listCases({
-      keyword: filters.keyword || undefined,
-      system_category: filters.system_category || undefined,
-      page: page.value,
-      page_size: pageSize.value,
-      sort_by: sortBy.value,
-      order: sortOrder.value,
-    })
-    cases.value = res.data.items
-    total.value = res.data.total
-  } finally {
-    loading.value = false
-  }
-}
-
 
 onMounted(async () => {
   try {
@@ -128,24 +96,35 @@ onMounted(async () => {
   } catch {
     // silently ignore; filter will have no categories
   }
-  load()
 })
 
 defineExpose({ load })
 </script>
 
 <style scoped>
-.case-list { display: flex; flex-direction: column; gap: 16px; }
-.filters { display: flex; flex-wrap: wrap; gap: 12px; }
-.filters input { width: 320px; max-width: 100%; }
-.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
-.sortable:hover { color: var(--ink); }
-.sort-indicator { display: inline-block; width: 12px; color: var(--brand-strong); font-weight: 700; }
-.case-number { color: var(--ink-muted); white-space: nowrap; }
-.clickable { cursor: pointer; }
-.clickable:hover td { background: var(--brand-soft); }
-.row-actions { white-space: nowrap; text-align: right; }
-.row-actions button { min-height: 30px; padding: 0 12px; }
-.row-actions button + button { margin-left: 8px; }
-.pagination { display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--ink-muted); }
+.case-table td.muted { overflow-wrap: normal; }
+.case-number, .version { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--ink-muted); }
+.actions-heading, .row-actions { text-align: center; white-space: nowrap; width: 1%; }
+.row-actions { padding-block: 6px; }
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .clickable:not(:hover, :focus-within) .row-actions button { opacity: 0; }
+}
+.row-actions button {
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: none;
+  color: var(--ink-muted);
+  background: transparent;
+}
+.edit:hover, .edit:focus-visible { color: var(--brand-strong); background: var(--paper); }
+.remove:hover, .remove:focus-visible { color: var(--fail); background: var(--fail-bg); }
+
+@media (max-width: 767px) {
+  .row-actions { width: auto; border-top: 1px solid var(--line); margin-top: 8px; padding-bottom: 0; }
+  .row-actions button { width: 44px; height: 44px; background: var(--surface); }
+  .case-number::before, .version::before { font-family: var(--font-sans); }
+}
 </style>
