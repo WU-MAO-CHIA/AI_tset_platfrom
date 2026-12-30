@@ -2,6 +2,9 @@
   <div class="file-importer">
     <div
       class="drop-zone"
+      role="button" tabindex="0"
+      @keydown.enter.prevent="fileInput?.click()"
+      @keydown.space.prevent="fileInput?.click()"
       :class="{ active: isDragging }"
       @dragover.prevent="isDragging = true"
       @dragleave.prevent="isDragging = false"
@@ -14,7 +17,7 @@
 
     <div v-if="preview.length" class="preview">
       <h3>預覽（前 {{ preview.length }} 筆，共 {{ totalRows }} 筆）</h3>
-      <table class="preview-table">
+      <table class="data-table preview-table">
         <thead>
           <tr><th v-for="col in columns" :key="col">{{ col }}</th></tr>
         </thead>
@@ -24,12 +27,12 @@
           </tr>
         </tbody>
       </table>
-      <p v-for="w in warnings" :key="w" class="warning">⚠ {{ w }}</p>
-      <button @click="confirmImport" :disabled="importing">{{ importing ? '匯入中...' : `確認匯入 ${totalRows} 筆` }}</button>
-      <button @click="reset" style="margin-left:8px">取消</button>
+      <p v-for="w in warnings" :key="w" class="warning">{{ w }}</p>
+      <button class="btn-primary" @click="confirmImport" :disabled="importing">{{ importing ? '匯入中...' : `確認匯入 ${totalRows} 筆` }}</button>
+      <button class="btn-secondary" @click="reset" style="margin-left:8px">取消</button>
     </div>
 
-    <p v-if="importedCount !== null" class="success">✓ 成功匯入 {{ importedCount }} 筆測試資料</p>
+    <p v-if="importedCount !== null" class="success">成功匯入 {{ importedCount }} 筆測試資料</p>
     <p v-if="errorMsg" class="error">{{ errorMsg }}</p>
   </div>
 </template>
@@ -106,16 +109,14 @@ function reset() {
 </script>
 
 <style scoped>
-.drop-zone { border: 2px dashed #ccc; padding: 20px; text-align: center; cursor: pointer; border-radius: 4px; }
-.drop-zone.active { border-color: var(--brand-strong); background: var(--brand-soft); }
+.drop-zone { border: 1px dashed var(--control-line); padding: 20px; text-align: center; cursor: pointer; border-radius: var(--radius); }
+.drop-zone:hover, .drop-zone.active { border-color: var(--brand-strong); background: var(--brand-soft); }
 .hidden { display: none; }
-.preview { margin-top: 12px; }
+.preview { margin-top: 12px; overflow-x: auto; }
 .preview h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
-.preview-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.preview-table th, .preview-table td { padding: 6px 8px; border: 1px solid #eee; }
-.preview-table th { background: #f9f9f9; }
-.warning { color: #d97706; font-size: 13px; }
-.error { color: red; font-size: 13px; }
-.success { color: green; font-size: 13px; }
-button { margin-top: 8px; padding: 6px 14px; cursor: pointer; }
+.preview-table { font-size: 13px; margin-bottom: 10px; }
+.preview-table :is(th, td) { min-width: 100px; }
+.warning { color: var(--queued); }
+.error { color: var(--fail); }
+.success { color: var(--pass); }
 </style>

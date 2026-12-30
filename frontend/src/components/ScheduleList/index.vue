@@ -14,7 +14,7 @@
 
     <div v-if="loading" class="empty">載入中...</div>
     <div v-else-if="schedules.length === 0" class="empty" data-testid="schedule-empty">尚無排程</div>
-    <table v-else class="data-table schedule-table">
+    <table v-else class="data-table responsive-table schedule-table">
       <thead>
         <tr>
           <th>名稱</th>
@@ -29,24 +29,24 @@
       </thead>
       <tbody>
         <tr v-for="s in schedules" :key="s.id" :data-testid="`schedule-row-${s.id}`">
-          <td>{{ s.name }}</td>
-          <td v-if="!checklistId">
+          <td class="cell-title">{{ s.name }}</td>
+          <td v-if="!checklistId" data-label="清單">
             <RouterLink :to="`/checklists/${s.checklist_id}`">{{ s.checklist_name ?? s.checklist_id }}</RouterLink>
           </td>
-          <td>{{ describeFrequency(s) }}</td>
-          <td>{{ s.enabled ? formatScheduleTime(s.next_run_at, s.timezone) : '-' }}</td>
-          <td>{{ formatScheduleTime(s.last_triggered_at, s.timezone) }}</td>
-          <td>
+          <td data-label="頻率">{{ describeFrequency(s) }}</td>
+          <td data-label="下次執行">{{ s.enabled ? formatScheduleTime(s.next_run_at, s.timezone) : '-' }}</td>
+          <td data-label="上次觸發">{{ formatScheduleTime(s.last_triggered_at, s.timezone) }}</td>
+          <td data-label="上次結果">
             <span v-if="s.last_skip_reason" class="skip" :title="s.last_skip_reason">略過：{{ s.last_skip_reason }}</span>
             <RouterLink v-else-if="s.last_execution_id" :to="`/results/${s.last_execution_id}`" class="result-link">
               <StatusBadge :status="s.last_execution_status" />
             </RouterLink>
             <span v-else>-</span>
           </td>
-          <td>
+          <td data-label="狀態">
             <span :class="['toggle-state', s.enabled ? 'on' : 'off']">{{ s.enabled ? '啟用' : '停用' }}</span>
           </td>
-          <td v-if="authStore.isEditor" class="row-actions">
+          <td v-if="authStore.isEditor" class="cell-actions row-actions">
             <button class="btn-link" data-testid="btn-toggle-schedule" @click="toggle(s)">{{ s.enabled ? '停用' : '啟用' }}</button>
             <button class="btn-link" data-testid="btn-edit-schedule" @click="openEdit(s)">編輯</button>
             <button class="btn-link danger" data-testid="btn-delete-schedule" @click="remove(s)">刪除</button>
@@ -184,13 +184,18 @@ onMounted(load)
 .toggle-state.off { color: var(--ink-faint); }
 .skip { color: var(--queued); font-size: var(--fs-12); }
 .row-actions { white-space: nowrap; text-align: right; }
-.btn-link { background: none; border: none; min-height: 0; color: var(--brand-strong); font-size: var(--fs-12); padding: 2px 6px; }
+.btn-link { background: none; border: none; min-height: 32px; color: var(--brand-strong); font-size: var(--fs-12); padding: 2px 6px; }
 .btn-link:hover:not(:disabled) { background: var(--brand-soft); }
 .btn-link.danger { color: var(--fail); }
 .btn-link.danger:hover:not(:disabled) { background: var(--fail-bg); }
 .empty { color: var(--ink-muted); padding: 16px 0; }
 .error-banner { background: var(--fail-bg); color: var(--fail); padding: 10px 16px; border-radius: var(--radius); margin-top: 12px; }
 @media (max-width: 767px) {
-  .schedule-table { display: block; overflow-x: auto; }
+  .btn-link { min-height: 40px; padding-inline: 10px; font-size: var(--fs-14); }
+}
+@media (min-width: 768px) {
+  .schedule-table :is(th, td) { padding-inline: 10px; }
+  .schedule-table th { white-space: nowrap; }
+  .schedule-table .cell-title, .schedule-table a { overflow-wrap: anywhere; }
 }
 </style>

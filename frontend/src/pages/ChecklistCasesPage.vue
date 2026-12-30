@@ -1,12 +1,12 @@
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-header page-heading">
       <div>
         <h1>管理案例</h1>
         <span class="subtitle" v-if="checklistName">{{ checklistName }}</span>
       </div>
       <div class="actions">
-        <button class="btn-secondary" @click="$router.push(`/checklists/${checklistId}`)">返回清單</button>
+        <button class="btn-secondary" @click="$router.push(`/checklists/${checklistId}`)"><AppIcon name="back" :size="16" />返回清單</button>
       </div>
     </div>
 
@@ -29,7 +29,7 @@
         <tbody>
           <tr v-for="(item, idx) in items" :key="item.item_id">
             <td data-label="順序" class="idx">{{ idx + 1 }}</td>
-            <td data-label="案例編號" class="muted">{{ item.case_number ?? '-' }}</td>
+            <td data-label="案例編號" class="muted mono">{{ item.case_number ?? '-' }}</td>
             <td class="cell-title">{{ item.name ?? '-' }}</td>
             <td data-label="備註">
               <input
@@ -42,8 +42,8 @@
               <span v-else>{{ item.notes || '-' }}</span>
             </td>
             <td v-if="authStore.isEditor" class="cell-actions row-actions">
-              <button class="btn-secondary btn-sm btn-up" aria-label="上移" @click="moveUp(idx)" :disabled="idx === 0">↑</button>
-              <button class="btn-secondary btn-sm btn-down" aria-label="下移" @click="moveDown(idx)" :disabled="idx === items.length - 1">↓</button>
+              <button class="btn-secondary btn-sm btn-up" aria-label="上移" @click="moveUp(idx)" :disabled="idx === 0"><AppIcon name="asc" :size="16" /></button>
+              <button class="btn-secondary btn-sm btn-down" aria-label="下移" @click="moveDown(idx)" :disabled="idx === items.length - 1"><AppIcon name="desc" :size="16" /></button>
               <button class="btn-danger btn-sm btn-danger-sm" @click="onRemove(item.test_case_id)">移除</button>
             </td>
           </tr>
@@ -74,6 +74,7 @@
 </template>
 
 <script setup lang="ts">
+import AppIcon from '../components/AppIcon.vue'
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/authStore'
@@ -189,15 +190,16 @@ async function saveOrder() {
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+.page-header { overflow-wrap: anywhere; }
 .subtitle { color: var(--ink-muted); }
 .actions { display: flex; gap: 8px; }
 
 .section { margin-bottom: 32px; }
 .section h2 { margin-bottom: 12px; }
 
-.idx { color: var(--ink-faint); width: 48px; }
-.notes-input { width: 100%; min-width: 160px; padding: 5px 8px; }
+.idx { color: var(--ink-faint); }
+@media (min-width: 768px) { .idx { width: 48px; } }
+.notes-input { width: 100%; min-width: 0; padding: 5px 8px; }
 .row-actions { white-space: nowrap; text-align: right; }
 .row-actions button + button { margin-left: 6px; }
 

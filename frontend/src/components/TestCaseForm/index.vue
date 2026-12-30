@@ -2,49 +2,53 @@
   <form class="case-form" @submit.prevent="onSubmit">
     <!-- 編輯時顯示自動生成的案例編號（唯讀）；建立時由後端自動生成，無需輸入 -->
     <div v-if="caseId && initialData?.case_number" class="field">
-      <label>案例編號</label>
-      <input :value="initialData.case_number" disabled />
+      <label for="case-number">案例編號</label>
+      <input id="case-number" :value="initialData.case_number" disabled />
     </div>
 
     <div class="field">
-      <label>名稱 *</label>
-      <input v-model="form.name" required placeholder="測試案例名稱" />
+      <label for="case-name">名稱 *</label>
+      <input id="case-name" v-model="form.name" required placeholder="測試案例名稱" />
+    </div>
+
+    <div class="settings">
+      <div class="field">
+        <label for="case-category">系統別</label>
+        <select id="case-category" v-model="form.system_category">
+          <option value="">（不指定）</option>
+          <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="case-env">執行環境</label>
+        <RunnerEnvironmentSelect
+          id="case-env"
+          v-model="form.runner_environment_id"
+          :environments="environments"
+          :placeholder="form.runner_environment_id ? '選擇執行環境' : '原本的環境已刪除，請重新選擇'"
+          data-testid="case-env-select"
+        />
+        <span class="hint">選 Linux 容器為網頁測試，選 Windows 為桌面應用程式測試。</span>
+        <span v-if="libraryMismatch" class="warn" data-testid="env-library-warning">{{ libraryMismatch }}</span>
+      </div>
     </div>
 
     <div class="field">
-      <label>系統別</label>
-      <select v-model="form.system_category">
-        <option value="">（不指定）</option>
-        <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
-      </select>
+      <label for="case-description">描述</label>
+      <input id="case-description" v-model="form.description" placeholder="（選填）測試目的說明" />
     </div>
 
     <div class="field">
-      <label>執行環境</label>
-      <RunnerEnvironmentSelect
-        v-model="form.runner_environment_id"
-        :environments="environments"
-        :placeholder="form.runner_environment_id ? '選擇執行環境' : '原本的環境已刪除，請重新選擇'"
-        data-testid="case-env-select"
-      />
-      <span class="hint">選 Linux 容器為網頁測試，選 Windows 為桌面應用程式測試。</span>
-      <span v-if="libraryMismatch" class="warn" data-testid="env-library-warning">{{ libraryMismatch }}</span>
-    </div>
-
-    <div class="field">
-      <label>描述</label>
-      <input v-model="form.description" placeholder="（選填）測試目的說明" />
-    </div>
-
-    <div class="field">
-      <label>前置條件</label>
-      <textarea v-model="form.precondition_steps" rows="2" placeholder="（選填）" />
+      <label for="case-preconditions">前置條件</label>
+      <textarea id="case-preconditions" v-model="form.precondition_steps" rows="2" placeholder="（選填）" />
     </div>
 
     <!-- 主要步驟：總是顯示，支援雙向綁定 -->
     <div class="field">
-      <label>主要步驟 *</label>
+      <label for="case-steps">主要步驟 *</label>
       <textarea
+        id="case-steps"
         :value="effectiveMainSteps"
         @input="handleMainStepsInput"
         rows="6"
@@ -70,6 +74,7 @@
         :case-id="caseId"
         :chat-mode="false"
         data-testid="rf-preview"
+        @script-applied="onScriptApplied"
       />
     </div>
 
@@ -79,8 +84,8 @@
     </div>
 
     <div class="actions">
-      <button type="submit" :disabled="saving">{{ saving ? '儲存中...' : '儲存案例' }}</button>
-      <button v-if="caseId" type="button" :disabled="trialRunning" @click="onTrialRun">
+      <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? '儲存中...' : '儲存案例' }}</button>
+      <button v-if="caseId" class="btn-secondary" type="button" :disabled="trialRunning" @click="onTrialRun">
         {{ trialRunning ? '試跑中...' : '立即試跑' }}
       </button>
     </div>
@@ -112,6 +117,7 @@ const emit = defineEmits<{
   (e: 'saved', id: string): void
   (e: 'trial-run', executionId: string): void
   (e: 'update:main-steps', value: string): void
+  (e: 'script-saved', content: string): void
   (e: 'rf-buffered', content: string | null): void
 }>()
 
@@ -229,9 +235,7 @@ async function uploadPendingRfCode(caseId: string) {
     // Create a File object from the buffered content
     const file = new File([pendingRfContent.value], 'upload.robot', { type: 'text/plain' })
     const res = await caseApi.uploadRobotScript(caseId, file)
-    rfCode.value = res.data.rf_code
-    savedRfCode.value = true
-    pendingRfContent.value = null
+    onScriptApplied(res.data.rf_code)
   } catch (e: any) {
     saveError.value = `RF 程式碼上傳失敗：${e.message}`
   }
@@ -260,6 +264,18 @@ function handleMainStepsInput(e: Event) {
   }
 }
 
+function acceptSavedScript(content: string) {
+  rfCode.value = content
+  savedRfCode.value = true
+  pendingRfContent.value = null
+}
+
+function onScriptApplied(content: string) {
+  if (!props.caseId) return onRfFileLoaded(content)
+  acceptSavedScript(content)
+  emit('script-saved', content)
+}
+
 function onRfFileLoaded(content: string) {
   pendingRfContent.value = content
   rfCode.value = content
@@ -282,19 +298,29 @@ function takePendingRfCode(): string | null {
   return content
 }
 
-defineExpose({ takePendingRfCode })
+defineExpose({ takePendingRfCode, acceptSavedScript, onRfFileLoaded })
 </script>
 
 <style scoped>
-.case-form { display: flex; flex-direction: column; gap: 16px; }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field label { font-weight: 600; font-size: 14px; }
-.field input, .field textarea { padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
-.actions { display: flex; gap: 12px; }
-.actions button { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; }
-.actions button[type="submit"] { background: var(--brand); color: var(--brand-ink); }
-.actions button:disabled { opacity: 0.6; cursor: not-allowed; }
-.error { color: red; font-size: 13px; }
+.case-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; container-type: inline-size; }
+.settings { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@container (max-width: 680px) {
+  .settings { grid-template-columns: 1fr; }
+}
+.field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.field > label { font-weight: 500; }
+.field > textarea { resize: vertical; line-height: 1.65; }
+.field > input, .field > select { min-height: 40px; }
+.field .env-select { min-width: 0; }
+.field :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: var(--radius);
+  --el-border-color: var(--control-line);
+  --el-color-primary: var(--brand);
+  --el-text-color-regular: var(--ink);
+}
+.actions { display: flex; gap: 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+.error { color: var(--fail); font-size: 13px; }
 .hint { color: var(--ink-faint); font-size: var(--fs-12); }
 .warn { color: var(--queued); font-size: var(--fs-12); }
 </style>

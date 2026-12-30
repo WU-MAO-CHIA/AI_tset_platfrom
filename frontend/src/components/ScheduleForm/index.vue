@@ -152,14 +152,11 @@ function submit() {
 </script>
 
 <style scoped>
-.modal-overlay { position: fixed; inset: 0; background: rgba(14, 42, 68, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-.modal { background: var(--paper); border-radius: var(--radius-lg); padding: 24px; min-width: 360px; max-width: 92vw; }
-.modal h3 { font-size: var(--fs-20); font-weight: 600; margin-bottom: 16px; }
-.modal label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; color: var(--ink-muted); }
+.modal h3 { font-size: var(--fs-16); }
+.modal label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .modal label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
 .modal label.weekday { flex-direction: row; align-items: center; gap: 4px; margin-bottom: 0; color: var(--ink); }
 .weekday-row { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
 .modal-input { width: 100%; }
-.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 .form-error { background: var(--fail-bg); color: var(--fail); padding: 8px 12px; border-radius: var(--radius); font-size: var(--fs-12); }
 </style>

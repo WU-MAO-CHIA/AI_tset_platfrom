@@ -1,12 +1,12 @@
 <template>
   <div class="ai-chat-panel">
     <div class="chat-header">
+      <h2>測試對話</h2>
       <div class="rf-context-indicator" v-if="hasRfCode">
-        <span class="indicator-dot" :class="contextMode"></span>
-        <span class="indicator-text">RF 程式碼：{{ contextModeLabel }}</span>
+        <label for="context-mode">腳本內容</label>
         <select
           v-model="contextMode"
-          class="context-mode-select"
+          id="context-mode" class="context-mode-select"
           data-testid="rf-context-mode-select"
         >
           <option value="full">完整</option>
@@ -14,14 +14,13 @@
           <option value="none">無</option>
         </select>
       </div>
-      <div v-else class="rf-context-indicator no-rf">
-        <span class="indicator-text">無 RF 程式碼上下文</span>
-      </div>
+
     </div>
 
     <div class="chat-messages" ref="messagesContainer">
       <div v-if="messages.length === 0" class="empty-hint">
-        <p>向 AI 描述你想測試的功能，AI 將協助你產生測試步驟與 Robot Framework 腳本。</p>
+        <p>描述操作步驟與預期結果，AI 會據此產生測試腳本。</p>
+        <p class="example">例如「將商品加入購物車，確認數量從 0 變成 1。」</p>
       </div>
       <div
         v-for="(msg, idx) in messages"
@@ -32,7 +31,7 @@
           msg.type === 'trial_run_result' ? 'bubble-trial-result' : ''
         ]"
       >
-        <!-- Phase 27: Trial run result rendering -->
+        <span class="sender">{{ msg.role === 'user' ? '你' : 'AI' }}</span>
         <div v-if="msg.type === 'trial_run_result'" class="bubble-content trial-result">
           <TrialRunResult :result="parseTrialResult(msg.content)" />
         </div>
@@ -56,17 +55,21 @@
     <div class="chat-input-area">
       <textarea
         v-model="inputText"
-        placeholder="描述你想測試的功能..."
+        aria-label="測試需求" placeholder="輸入測試需求或修改指示…"
         rows="3"
         @keydown.ctrl.enter.prevent="sendMessage"
       />
-      <button
-        data-testid="send-btn"
-        :disabled="!inputText.trim() || loading"
-        @click="sendMessage"
-      >
-        送出
-      </button>
+      <div class="compose-actions">
+        <span>Ctrl + Enter</span>
+        <button
+          class="btn-primary" type="button"
+          data-testid="send-btn"
+          :disabled="!inputText.trim() || loading"
+          @click="sendMessage"
+        >
+          送出<AppIcon name="send" :size="15" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -74,10 +77,11 @@
 <script setup lang="ts">
 defineOptions({ name: 'AIChatPanel' })
 
-import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { caseApi } from '../../services/caseApi'
 import { isTerminalEvent, streamExecution } from '../../services/executionApi'
 import type { ChatMessage } from '../../services/caseApi'
+import AppIcon from '../AppIcon.vue'
 import TrialRunResult from './TrialRunResult.vue'
 
 const props = defineProps<{
@@ -106,12 +110,6 @@ const contextMode = ref<'full' | 'summary' | 'none'>('full')
 
 /** Check if case has RF code available */
 const hasRfCode = ref(false)
-
-const contextModeLabel = computed(() => ({
-  full: '完整模式',
-  summary: '摘要模式',
-  none: '無上下文',
-})[contextMode.value])
 
 let evtSource: EventSource | null = null
 
@@ -248,163 +246,51 @@ async function scrollToBottom() {
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-height: 400px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
-
+.chat-header, .rf-context-indicator, .compose-actions { display: flex; align-items: center; gap: 8px; }
 .chat-header {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  background: #f8f9fa;
-  border-radius: 8px 8px 0 0;
-  border-bottom: 1px solid #e9ecef;
+  min-height: 51px;
+  padding: 8px 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
 }
-
-.rf-context-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: #495057;
-}
-
-.rf-context-indicator.no-rf {
-  color: #adb5bd;
-}
-
-.indicator-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.indicator-dot.full { background: #28a745; }
-.indicator-dot.summary { background: #ffc107; }
-.indicator-dot.none { background: #dc3545; }
-
-.context-mode-select {
-  padding: 2px 8px;
-  border: 1px solid #ced4da;
-  border-radius: 4px;
-  background: white;
-  font-size: 12px;
-  color: #495057;
-  cursor: pointer;
-}
-
-.context-mode-select:focus {
-  outline: none;
-  border-color: #80bdff;
-  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
-}
-
-.chat-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: #f8f9fa;
-  border-radius: 8px;
-  margin-bottom: 12px;
-}
-
-.empty-hint {
-  color: #6c757d;
-  text-align: center;
-  padding: 32px 16px;
-  font-size: 14px;
-}
-
-.chat-bubble {
-  display: flex;
-  max-width: 85%;
-}
-
-.bubble-user {
-  align-self: flex-end;
-}
-
-.bubble-assistant {
-  align-self: flex-start;
-}
-
-.bubble-content {
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-size: 14px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.bubble-user .bubble-content {
-  background: var(--brand);
-  color: var(--brand-ink);
-  border-bottom-right-radius: 4px;
-}
-
-.bubble-assistant .bubble-content {
-  background: #e9ecef;
-  color: #212529;
-  border-bottom-left-radius: 4px;
-}
-
-.loading-bubble .bubble-content {
-  color: #6c757d;
-  font-style: italic;
-}
-
+h2 { font-size: var(--fs-14); }
+.rf-context-indicator, .compose-actions { color: var(--ink-muted); font-size: var(--fs-12); }
+.context-mode-select { font-size: 0.8125rem; padding: 4px 8px; }
+.chat-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; }
+.empty-hint { line-height: 1.8; color: var(--ink-muted); }
+.example { margin-top: 10px; }
+.chat-bubble + .chat-bubble { margin-top: 20px; }
+.sender { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--ink-muted); margin-bottom: 4px; }
+.bubble-assistant .sender { color: var(--brand-strong); }
+.bubble-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.loading-bubble { color: var(--ink-muted); }
 .chat-input-area {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-}
-
-.chat-input-area textarea {
-  flex: 1;
-  resize: none;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-lg);
+  margin: 12px;
   padding: 10px;
-  border: 1px solid #ced4da;
-  border-radius: 8px;
-  font-size: 14px;
 }
-
-.chat-input-area button {
-  padding: 10px 20px;
-  background: var(--brand);
-  color: var(--brand-ink);
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 14px;
-  white-space: nowrap;
+.chat-input-area:focus-within { border-color: var(--brand); }
+.chat-input-area textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  padding: 0;
+  border: 0;
+  line-height: 1.6;
+  outline: none;
 }
-
-.chat-input-area button:disabled {
-  background: #9ca3af;
-  cursor: not-allowed;
-}
-
-/* 滾動條樣式 */
-.chat-messages::-webkit-scrollbar {
-  width: 8px;
-}
-
-.chat-messages::-webkit-scrollbar-track {
-  background: #f8f9fa;
-  border-radius: 4px;
-}
-
-.chat-messages::-webkit-scrollbar-thumb {
-  background: #d1d5db;
-  border-radius: 4px;
-}
-
-.chat-messages::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+.compose-actions { justify-content: space-between; margin-top: 8px; }
+.compose-actions button { min-height: 32px; padding-inline: 12px; }
+.compose-actions button:disabled { background: var(--surface); border-color: var(--line); color: var(--ink-muted); opacity: 1; }
+@media (max-width: 767px) {
+  .compose-actions span { display: none; }
+  .compose-actions button { min-height: 40px; margin-left: auto; }
+  .chat-input-area textarea { font-size: 1rem; }
 }
 </style>

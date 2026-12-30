@@ -27,7 +27,7 @@
 
     <!-- 編輯模式：Tab 分頁結構（與 CaseCreatePage 相同） -->
     <template v-if="editing">
-      <div class="tabs">
+      <div class="tabs case-tabs">
         <button
           class="tab-btn"
           :class="{ active: editTab === 'basic' }"
@@ -54,6 +54,8 @@
       <!-- Tab 1：基本資訊 -->
       <div v-show="editTab === 'basic'" class="tab-content">
         <TestCaseForm
+          ref="formRef"
+          @script-saved="rfCode = $event"
           :case-id="caseData.id"
           :initial-data="editInitialData"
           :main-steps="mainSteps"
@@ -66,7 +68,7 @@
         <!-- 測試資料區塊（編輯模式） -->
         <div class="section test-data-section">
           <h2>測試資料</h2>
-          <table class="test-data-table" v-if="editTestData.length > 0">
+          <table class="test-data-table data-table responsive-table" v-if="editTestData.length > 0">
             <thead>
               <tr>
                 <th>易讀名稱</th>
@@ -78,37 +80,41 @@
             </thead>
             <tbody>
               <tr v-for="(row, idx) in editTestData" :key="idx">
-                <td>
+                <td data-label="易讀名稱">
                   <input
+                    aria-label="易讀名稱"
                     v-model="row.field_name"
                     class="td-input"
                     placeholder="易讀名稱"
                     @input="onFieldNameInput(idx)"
                   />
                 </td>
-                <td>
+                <td data-label="RF 變數">
                   <input
+                    aria-label="RF 變數"
                     v-model="row.rf_variable"
                     class="td-input"
                     placeholder="${易讀名稱}"
                     @input="row._rf_auto = false"
                   />
                 </td>
-                <td>
+                <td data-label="預設值">
                   <input
+                    aria-label="預設值"
                     v-model="row.field_value"
                     class="td-input"
                     placeholder="預設值"
                   />
                 </td>
-                <td>
+                <td data-label="說明">
                   <input
+                    aria-label="說明"
                     v-model="row.description"
                     class="td-input"
                     placeholder="說明"
                   />
                 </td>
-                <td>
+                <td class="cell-actions">
                   <button class="btn-del-row" @click="deleteTestDataRow(idx)" title="刪除此列">✕</button>
                 </td>
               </tr>
@@ -120,8 +126,8 @@
       </div>
 
       <!-- Tab 2：測試步驟（左：AI Chat，右：RF 預覽） -->
-      <div v-show="editTab === 'steps'" class="tab-content split-layout">
-        <section class="left-col">
+      <ScriptWorkspace v-show="editTab === 'steps'">
+        <template #chat>
           <AIChatPanel
             :case-id="caseData.id"
             :selected-model="selectedModel"
@@ -129,8 +135,8 @@
             :element-catalog="exploreCatalog"
             @rf-updated="rfCode = $event"
           />
-        </section>
-        <section class="right-col">
+        </template>
+        <template #script>
           <RFCodePreview
             :case-id="caseData.id"
             :main-steps="mainSteps"
@@ -138,10 +144,11 @@
             :rf-code-override="rfCode"
             :chat-mode="true"
             :environment-id="trialOverride"
+            @script-applied="onScriptSaved"
             @trial-started="trialExecutionId = $event"
           />
-        </section>
-      </div>
+        </template>
+      </ScriptWorkspace>
 
       <!-- Tab 3：頁面探索（AI 駕駛無頭瀏覽器找元素定位器） -->
       <div v-show="editTab === 'explore'" class="tab-content">
@@ -152,7 +159,7 @@
 
     <!-- 檢視模式：Tab 分頁結構 -->
     <template v-else>
-      <div class="tabs">
+      <div class="tabs case-tabs">
         <button
           class="tab-btn"
           :class="{ active: viewTab === 'basic' }"
@@ -194,7 +201,7 @@
         <div class="section">
           <h2>測試資料</h2>
           <div v-if="!caseData.test_data || caseData.test_data.length === 0" class="empty">（無測試資料）</div>
-          <table v-else class="test-data-table">
+          <table v-else class="test-data-table data-table responsive-table">
             <thead>
               <tr>
                 <th>易讀名稱</th>
@@ -205,10 +212,10 @@
             </thead>
             <tbody>
               <tr v-for="td in caseData.test_data" :key="td.id">
-                <td>{{ td.field_name }}</td>
-                <td>{{ td.rf_variable ?? '' }}</td>
-                <td>{{ td.field_value ?? '' }}</td>
-                <td>{{ td.description ?? '' }}</td>
+                <td data-label="易讀名稱">{{ td.field_name }}</td>
+                <td data-label="RF 變數">{{ td.rf_variable ?? '' }}</td>
+                <td data-label="預設值">{{ td.field_value ?? '' }}</td>
+                <td data-label="說明">{{ td.description ?? '' }}</td>
               </tr>
             </tbody>
           </table>
@@ -240,41 +247,31 @@
       </div>
 
       <!-- Tab 2：測試步驟（唯讀）：左右分欄，各自有滾輪 -->
-      <div v-show="viewTab === 'steps'" class="tab-content steps-split">
-        <!-- 左：AI 對話歷史 -->
-        <div class="steps-left">
-          <div class="steps-panel-header">AI 對話歷史</div>
-          <div class="steps-panel-body">
-            <div v-if="chatMessages.length === 0" class="empty-chat">尚無對話紀錄</div>
-            <div v-else class="chat-history">
-              <div
-                v-for="(msg, idx) in chatMessages"
-                :key="idx"
-                class="chat-bubble"
-                :class="msg.role"
-              >
-                <span class="bubble-role">{{ msg.role === 'user' ? '使用者' : 'AI' }}</span>
-                <p>{{ chatDisplayText(msg) }}</p>
+      <ScriptWorkspace v-show="viewTab === 'steps'">
+        <template #chat>
+          <!-- 左：AI 對話歷史 -->
+          <div class="steps-left">
+            <div class="steps-panel-header">AI 對話歷史</div>
+            <div class="steps-panel-body">
+              <div v-if="chatMessages.length === 0" class="empty-chat">尚無對話紀錄</div>
+              <div v-else class="chat-history">
+                <div
+                  v-for="(msg, idx) in chatMessages"
+                  :key="idx"
+                  class="chat-bubble"
+                  :class="msg.role"
+                >
+                  <span class="bubble-role">{{ msg.role === 'user' ? '使用者' : 'AI' }}</span>
+                  <p>{{ chatDisplayText(msg) }}</p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- 右：RF 程式碼 -->
-        <div class="steps-right rf-panel">
-          <div class="rf-panel-header">最新 RF 程式碼（唯讀）</div>
-          <div class="steps-panel-body">
-            <RFCodeEditor
-              v-if="rfCode"
-              :model-value="rfCode"
-              :read-only="true"
-              language="robotframework"
-              style="height: 100%; min-height: 400px;"
-            />
-            <div v-else class="rf-empty">尚無 RF 程式碼（請先透過 AI 對話生成）</div>
-          </div>
-        </div>
-      </div>
+        </template>
+        <template #script>
+          <RFCodePreview :rf-code-override="rfCode" :main-steps="mainSteps" :selected-model="selectedModel" view-only />
+        </template>
+      </ScriptWorkspace>
     </template>
 
     <div class="section" v-show="!editing">
@@ -285,15 +282,15 @@
     <div class="section" v-show="!editing">
       <h2>執行歷史</h2>
       <button @click="loadHistory">載入執行歷史</button>
-      <table v-if="history.length" class="history-table">
+      <table v-if="history.length" class="history-table data-table responsive-table">
         <thead><tr><th>執行 ID</th><th>狀態</th><th>開始時間</th><th>通過</th><th>失敗</th></tr></thead>
         <tbody>
           <tr v-for="h in history" :key="h.execution_id" class="clickable" @click="$router.push(`/results/${h.execution_id}`)">
-            <td>{{ h.execution_id.slice(0, 8) }}...</td>
-            <td>{{ h.status }}</td>
-            <td>{{ h.started_at }}</td>
-            <td>{{ h.passed_count }}</td>
-            <td>{{ h.failed_count }}</td>
+            <td class="cell-title"><button class="history-id mono" @click.stop="$router.push(`/results/${h.execution_id}`)">{{ h.execution_id.slice(0, 8) }}</button></td>
+            <td data-label="狀態"><StatusBadge :status="h.status" :failed-count="h.failed_count" /></td>
+            <td data-label="開始時間"><span class="mono">{{ formatDateTime(h.started_at) }}</span></td>
+            <td data-label="通過">{{ h.passed_count }}</td>
+            <td data-label="失敗">{{ h.failed_count }}</td>
           </tr>
         </tbody>
       </table>
@@ -304,7 +301,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { caseApi, type TestCaseDetail, type AttachmentRecord, type TestDataItem } from '../services/caseApi'
 import FileImporter from '../components/FileImporter/index.vue'
@@ -312,12 +309,13 @@ import TestCaseForm from '../components/TestCaseForm/index.vue'
 import DbTestDataForm from '../components/DbTestDataForm.vue'
 import AIChatPanel from '../components/AIChatPanel/index.vue'
 import RFCodePreview from '../components/RFCodePreview/index.vue'
-import RFCodeEditor from '../components/RFCodeEditor/index.vue'
+import ScriptWorkspace from '../components/ScriptWorkspace.vue'
 import PageExplorer from '../components/PageExplorer/index.vue'
 import RunnerEnvironmentSelect from '../components/RunnerEnvironmentSelect/index.vue'
 import { kindOf, listEnvironments, type RunnerEnvironment } from '../services/runnerEnvironmentApi'
 import type { ExploreElement } from '../services/caseApi'
 import { useAuthStore } from '../stores/authStore'
+import StatusBadge from '../components/StatusBadge/index.vue'
 import { formatDateTime } from '../utils/format'
 
 const authStore = useAuthStore()
@@ -337,6 +335,13 @@ const viewTab = ref<'basic' | 'steps'>('basic')
 const mainSteps = ref('')
 const selectedModel = ref('claude-sonnet-4-6')
 const rfCode = ref('')
+const formRef = ref<InstanceType<typeof TestCaseForm> | null>(null)
+
+function onScriptSaved(content: string) {
+  rfCode.value = content
+  formRef.value?.acceptSavedScript(content)
+}
+
 const exploreCatalog = ref<ExploreElement[]>([])
 const exploreApplied = ref(false)
 const chatMessages = ref<Array<{ role: string; content: string; created_at: string }>>([])
@@ -567,181 +572,62 @@ function attachmentFilename(filePath: string): string {
 }
 
 function saveFromPageHeader() {
-  const submitBtn = document.querySelector('.case-form button[type="submit"]') as HTMLButtonElement
-  if (submitBtn && !submitBtn.disabled) {
-    submitBtn.click()
-  }
+  const form = formRef.value?.$el as HTMLFormElement | undefined
+  if (form && !form.checkValidity()) editTab.value = 'basic'
+  nextTick(() => form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click())
 }
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
-.case-number { font-size: var(--fs-12); color: var(--ink-muted); }
-.actions { display: flex; gap: 8px; flex-shrink: 0; }
-
-.tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 20px;
-  border-bottom: 2px solid #e5e7eb;
-}
-
-.tab-btn {
-  padding: 10px 20px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 14px;
-  color: #6b7280;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -2px;
-  transition: all 0.15s;
-}
-
-.tab-btn.active {
-  color: var(--brand-strong);
-  border-bottom-color: var(--brand-strong);
-  font-weight: 600;
-}
-
-.tab-content { min-height: 400px; }
-
-/* 編輯模式：測試步驟 split */
-.split-layout {
-  display: grid;
-  grid-template-columns: 1fr 1.2fr;
-  gap: 24px;
-  height: calc(100vh - 220px);
-  overflow: hidden;
-}
-
-.left-col, .right-col {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.right-col {
-  overflow-y: auto;
-}
-
-/* 檢視模式：測試步驟 split（各自獨立滾輪） */
-.steps-split {
-  display: grid;
-  grid-template-columns: 1fr 1.2fr;
-  gap: 24px;
-  height: calc(100vh - 220px);
-}
-
-.steps-left,
-.steps-right {
-  display: flex;
-  flex-direction: column;
-  border-radius: 6px;
-  overflow: hidden;
-  border: 1px solid #e5e7eb;
-  min-height: 0;
-}
-
-.steps-right.rf-panel {
-  border-color: transparent;
-}
-
-.steps-panel-header {
-  font-size: 13px;
-  font-weight: 600;
-  color: #374151;
-  padding: 10px 16px;
-  background: #f3f4f6;
-  border-bottom: 1px solid #e5e7eb;
-  flex-shrink: 0;
-}
-
-.steps-panel-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-}
-
-
-
-@media (max-width: 767px) {
-  .split-layout, .steps-split { grid-template-columns: 1fr; height: auto; }
-}
-
-.section { margin-bottom: 32px; }
-.section h2 { font-size: 16px; font-weight: 600; margin-bottom: 8px; border-bottom: 1px solid #eee; padding-bottom: 4px; }
-dl { display: grid; grid-template-columns: 100px 1fr; gap: 4px 16px; }
-dt { font-weight: 600; color: #555; }
-pre { white-space: pre-wrap; background: #f9f9f9; padding: 12px; border-radius: 4px; font-size: 14px; }
-.history-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.history-table th, .history-table td { padding: 8px; border-bottom: 1px solid #eee; }
-.clickable { cursor: pointer; }
-.clickable:hover { background: var(--brand-soft); }
-.empty { color: #888; }
+.page-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.page-header h1 { overflow-wrap: anywhere; }
+.case-number { font: var(--fs-12) var(--font-mono); color: var(--ink-muted); margin-bottom: 6px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.actions :deep(.env-select) { width: 220px; }
+.steps-left { display: flex; flex-direction: column; height: 100%; border-radius: var(--radius-lg); border: 1px solid var(--line); }
+.steps-panel-header { font-weight: 600; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.steps-panel-body { flex: 1; overflow-y: auto; padding: 18px; }
+.section { margin-block: 24px 32px; }
+.section h2 { margin-bottom: 12px; }
+dl { display: grid; grid-template-columns: 100px 1fr; gap: 6px 16px; overflow-wrap: anywhere; }
+dt { font-weight: 600; color: var(--ink-muted); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); padding: 12px; border-radius: var(--radius); }
+.empty { color: var(--ink-muted); }
 .attachment-list { list-style: none; padding: 0; margin: 0; }
 .attachment-list li { padding: 4px 0; font-size: 14px; }
 .attachment-list a { color: var(--brand-strong); text-decoration: none; }
 .attachment-list a:hover { text-decoration: underline; }
 
-.chat-history { display: flex; flex-direction: column; gap: 12px; }
-.chat-bubble { padding: 10px 14px; border-radius: 8px; max-width: 90%; font-size: 14px; }
-.chat-bubble.user { background: #eff6ff; align-self: flex-end; }
-.chat-bubble.assistant { background: #f9fafb; border: 1px solid #e5e7eb; align-self: flex-start; }
-.bubble-role { font-size: 11px; font-weight: 600; color: #6b7280; display: block; margin-bottom: 4px; }
-.empty-chat { color: #9ca3af; font-size: 14px; }
-
-.rf-panel { background: #1e1e2e; }
-.rf-panel-header { background: rgba(0,0,0,0.25); color: #7c8097; font-size: 12px; font-weight: 600; letter-spacing: 0.5px; padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0; }
-.rf-panel .steps-panel-body { background: #1e1e2e; }
-.rf-readonly { }
-.rf-code { color: #cdd6f4; background: transparent; font-family: 'Courier New', monospace; font-size: 13px; white-space: pre-wrap; margin: 0; line-height: 1.6; }
-.rf-empty { color: #7c8097; font-size: 13px; }
+.chat-history { display: grid; gap: 20px; }
+.chat-bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble-role { font-size: 0.8125rem; font-weight: 600; color: var(--ink-muted); display: block; margin-bottom: 4px; }
+.assistant .bubble-role { color: var(--brand-strong); }
+.empty-chat { color: var(--ink-muted); }
 
 /* 測試資料表格 */
 .test-data-section { margin-top: 24px; }
 
-.test-data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.test-data-table th {
-  background: #f3f4f6;
-  font-weight: 600;
-  color: #374151;
-  padding: 8px 10px;
-  text-align: left;
-  border-bottom: 2px solid #e5e7eb;
+@media (min-width: 768px) {
+  .test-data-table td:has(input) { padding: 6px 8px; }
 }
-.test-data-table td {
-  padding: 4px 6px;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-.td-input {
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid #d1d5db;
-  border-radius: 4px;
-  font-size: 13px;
-  box-sizing: border-box;
-}
-.td-input:focus { outline: none; border-color: var(--brand-strong); }
+.td-input { width: 100%; min-width: 0; padding: 6px 8px; font-size: 13px; }
 
 .btn-del-row {
   background: none;
   border: none;
-  color: #dc2626;
+  color: var(--fail);
   cursor: pointer;
   font-size: 14px;
   padding: 2px 6px;
   border-radius: 3px;
 }
-.btn-del-row:hover { background: #fee2e2; }
+.btn-del-row:hover { background: var(--fail-bg); }
 
 .btn-add-row {
   margin-top: 8px;
   background: none;
-  border: 1px dashed #9ca3af;
-  color: #6b7280;
+  border: 1px dashed var(--control-line);
+  color: var(--ink-muted);
   cursor: pointer;
   font-size: 13px;
   padding: 5px 14px;
@@ -751,5 +637,5 @@ pre { white-space: pre-wrap; background: #f9f9f9; padding: 12px; border-radius: 
 
 .td-empty { font-size: 13px; margin-bottom: 8px; }
 
-.explore-hint { font-size: 13px; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 4px; padding: 8px 12px; margin: 0 0 12px; }
+.explore-hint { font-size: 13px; color: var(--pass); background: var(--pass-bg); border-radius: 4px; padding: 8px 12px; margin: 0 0 12px; }
 </style>

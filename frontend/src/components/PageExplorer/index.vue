@@ -2,37 +2,37 @@
   <div class="page-explorer">
     <div class="explorer-form">
       <div class="field">
-        <label>目標網址 *</label>
+        <label for="explore-url">目標網址 *</label>
         <input
           v-model="url"
           type="url"
           placeholder="https://example.com/login"
           :disabled="running"
-          data-testid="explore-url"
+          id="explore-url" data-testid="explore-url"
         />
       </div>
       <div class="field">
-        <label>目標元素 *（每行一個，例如：帳號輸入框、登入按鈕）</label>
+        <label for="explore-goals">目標元素 *（每行一個，例如：帳號輸入框、登入按鈕）</label>
         <textarea
           v-model="goalsText"
           rows="3"
           :disabled="running"
           placeholder="帳號輸入框&#10;密碼輸入框&#10;登入按鈕"
-          data-testid="explore-goals"
+          id="explore-goals" data-testid="explore-goals"
         />
       </div>
       <div class="field">
-        <label>登入變數（選填，逗號分隔；值取自測試資料，絕不會顯示）</label>
+        <label for="explore-variables">登入變數（選填，逗號分隔；值取自測試資料，絕不會顯示）</label>
         <input
           v-model="variablesText"
           placeholder="${USERNAME}, ${PASSWORD}"
           :disabled="running"
-          data-testid="explore-variables"
+          id="explore-variables" data-testid="explore-variables"
         />
       </div>
       <div class="actions">
         <button
-          type="button"
+          class="btn-primary" type="button"
           :disabled="running || !canLaunch"
           @click="launch"
           data-testid="explore-launch-btn"
@@ -61,23 +61,23 @@
     <div v-if="catalog.length" class="catalog">
       <div class="catalog-header">
         <span class="catalog-title">元素目錄（{{ foundCount }}/{{ catalog.length }} 找到）</span>
-        <button type="button" class="btn-apply" :disabled="!foundCount" @click="applyCatalog" data-testid="explore-apply-btn">
+        <button type="button" class="btn-apply btn-primary" :disabled="!foundCount" @click="applyCatalog" data-testid="explore-apply-btn">
           帶入 AI 對話
         </button>
       </div>
-      <table class="catalog-table" data-testid="explore-catalog">
+      <table class="catalog-table data-table responsive-table" data-testid="explore-catalog">
         <thead>
           <tr><th>目標</th><th>狀態</th><th>建議 locator</th><th>XPath</th><th>CSS</th><th></th></tr>
         </thead>
         <tbody>
           <tr v-for="(el, idx) in catalog" :key="idx" :class="{ missing: el.status !== 'found' }">
-            <td>{{ el.goal }}</td>
-            <td>{{ el.status === 'found' ? '✓' : '✗' }}{{ el.note ? `（${el.note}）` : '' }}</td>
-            <td><code>{{ el.recommended }}</code></td>
-            <td><code>{{ el.xpath }}</code></td>
-            <td><code>{{ el.css }}</code></td>
-            <td>
-              <button v-if="el.status === 'found'" type="button" class="btn-copy" @click="copy(el.xpath, idx)">
+            <td class="cell-title">{{ el.goal }}</td>
+            <td data-label="狀態">{{ el.status === 'found' ? '已找到' : '未找到' }}{{ el.note ? `（${el.note}）` : '' }}</td>
+            <td data-label="建議 locator"><code>{{ el.recommended }}</code></td>
+            <td data-label="XPath"><code>{{ el.xpath }}</code></td>
+            <td data-label="CSS"><code>{{ el.css }}</code></td>
+            <td class="cell-actions">
+              <button v-if="el.status === 'found'" type="button" class="btn-copy btn-secondary btn-sm" @click="copy(el.xpath, idx)">
                 {{ copiedIdx === idx ? '已複製' : '複製 XPath' }}
               </button>
             </td>
@@ -224,26 +224,18 @@ onUnmounted(stopPolling)
 .explorer-form { display: flex; flex-direction: column; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-weight: 600; font-size: 14px; }
-.field input, .field textarea { padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
-.actions { display: flex; align-items: center; gap: 12px; }
-.actions button { padding: 8px 20px; border: none; border-radius: 4px; cursor: pointer; background: #0f766e; color: white; }
-.actions button:disabled { opacity: 0.6; cursor: not-allowed; }
-.status { font-size: 13px; color: #374151; }
-.error { color: red; font-size: 13px; }
-.note { color: #374151; font-size: 13px; }
-.explore-log { background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px 14px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.status, .note { font-size: 13px; color: var(--ink-muted); }
+.error { color: var(--fail); font-size: 13px; }
+.explore-log { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; overflow-wrap: anywhere; }
 .log-title { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .explore-log ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.log-step { color: #6b7280; margin-right: 6px; }
-.log-action { font-family: monospace; background: var(--brand-soft); padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
-.log-narrative { color: #374151; }
-.catalog-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.log-step { color: var(--ink-muted); margin-right: 6px; }
+.log-action { font-family: var(--font-mono); background: var(--brand-soft); padding: 1px 6px; border-radius: 4px; margin-right: 6px; }
+.log-narrative { color: var(--ink); }
+.catalog-header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .catalog-title { font-weight: 600; font-size: 14px; }
-.btn-apply { padding: 6px 14px; border: none; border-radius: 4px; background: var(--brand); color: var(--brand-ink); cursor: pointer; }
-.btn-apply:disabled { opacity: 0.6; cursor: not-allowed; }
-.catalog-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.catalog-table th, .catalog-table td { padding: 6px 8px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
-.catalog-table code { font-family: monospace; font-size: 12px; word-break: break-all; }
-.catalog-table tr.missing { color: #9ca3af; }
-.btn-copy { padding: 4px 10px; border: 1px solid #ccc; border-radius: 4px; background: white; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.catalog-table code { font: 12px/1.6 var(--font-mono); word-break: break-all; }
+.catalog-table tr.missing { color: var(--ink-muted); }
+.btn-copy { white-space: nowrap; }
 </style>

@@ -94,14 +94,16 @@ function clearFile() {
 .rf-upload { display: flex; flex-direction: column; gap: 8px; }
 .upload-label {
   display: flex; align-items: center; gap: 12px;
-  padding: 16px; border: 2px dashed #ccc; border-radius: 8px;
+  position: relative;
+  padding: 20px 16px; border: 1px dashed #96a8c3; border-radius: var(--radius);
+  background: var(--paper);
   cursor: pointer; transition: border-color 0.2s, background 0.2s;
 }
-.upload-label:hover { border-color: var(--brand-strong); background: #f8fafc; }
-.upload-label.dragover { border-color: var(--brand-strong); background: var(--brand-soft); }
-.file-input { display: none; }
-.upload-text { font-size: 14px; color: #666; flex: 1; }
-.upload-icon { width: 24px; height: 24px; color: #999; flex-shrink: 0; }
+.upload-label:hover { border-color: var(--brand-strong); background: var(--brand-soft); }
+.upload-label:focus-within { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
+.file-input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.upload-text { display: flex; justify-content: center; align-items: center; gap: 8px; flex: 1; overflow-wrap: anywhere; }
+.upload-icon { width: 20px; height: 20px; color: var(--ink-muted); flex-shrink: 0; }
 .error { color: #dc2626; font-size: 13px; margin: 0; }
 .upload-actions { display: flex; justify-content: flex-end; }
 .btn-clear {

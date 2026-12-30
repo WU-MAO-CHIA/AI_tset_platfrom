@@ -80,18 +80,18 @@ async function editSteps(page: Page) {
 }
 
 async function generateScript(page: Page) {
-  const input = page.getByPlaceholder('描述你想測試的功能...')
+  const input = page.getByLabel('測試需求')
   await input.fill('輸出 Hello')
   await input.press('Control+Enter')
   await expect(page.getByText('已產生測試腳本')).toBeVisible()
-  await expect(page.locator('.rf-preview .view-lines')).toContainText('Hello')
+  await expect(page.locator('.script-workspace .rf-preview .view-lines')).toContainText('Hello')
 }
 
 test('T259-1 編輯測試步驟顯示對話與程式碼預覽', async ({ page }) => {
   await openCase(page)
   await expect(page.locator('.ai-chat-panel textarea')).toBeVisible()
-  const preview = page.locator('.right-col .rf-preview')
-  await expect(preview.getByText('Robot Framework 程式碼預覽')).toBeVisible()
+  const preview = page.getByRole('region', { name: '腳本預覽' })
+  await expect(preview.getByText('Robot Framework', { exact: true })).toBeVisible()
   await expect(preview.locator('.view-lines')).toContainText('Smoke')
 })
 
@@ -146,6 +146,6 @@ test('T259-8 從空白腳本對話、試跑到重新載入歷史', async ({ page
   await expect(page.locator('.trial-result')).toContainText('通過')
   await page.reload()
   await editSteps(page)
-  await expect(page.locator('.bubble-user')).toHaveText('輸出 Hello')
+  await expect(page.locator('.bubble-user .bubble-content')).toHaveText('輸出 Hello')
   await expect(page.locator('.trial-result')).toContainText('通過')
 })

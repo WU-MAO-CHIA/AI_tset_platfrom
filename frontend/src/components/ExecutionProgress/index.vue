@@ -3,14 +3,9 @@
     <div class="progress-header">
       <h3>執行進度</h3>
       <StatusBadge class="status-badge" :status="store.executionStatus" :label="statusLabel" />
-    </div>
-
-    <div v-if="store.executionStatus === 'pending' || (store.executionStatus === 'running' && auth.isEditor)"
-      class="queue-notice" :data-testid="store.executionStatus === 'pending' ? 'queue-notice' : undefined">
-      <span v-if="store.executionStatus === 'pending'">{{ queueText }}</span>
       <button
-        v-if="auth.isEditor"
-        class="btn-secondary"
+        v-if="auth.isEditor && ['pending', 'running'].includes(store.executionStatus ?? '')"
+        class="btn-danger"
         data-testid="cancel-execution"
         :disabled="cancelling"
         @click="handleCancel"
@@ -19,8 +14,10 @@
       </button>
     </div>
 
+    <p v-if="store.executionStatus === 'pending'" class="queue-notice" data-testid="queue-notice">{{ queueText }}</p>
+
     <div class="overall-progress">
-      <div class="progress-bar">
+      <div class="progress-bar" role="progressbar" aria-label="案例進度" :aria-valuenow="progressPercent">
         <div class="progress-fill" :style="{ width: progressPercent + '%' }" />
       </div>
       <span class="progress-text">{{ store.completedCases }} / {{ store.totalCases }}</span>
@@ -117,7 +114,8 @@ onUnmounted(() => {
 
 <style scoped>
 .execution-progress { display: flex; flex-direction: column; gap: 12px; }
-.progress-header { display: flex; align-items: center; gap: 12px; }
+.progress-header button { margin-left: auto; }
+.progress-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .progress-header h3 { font-size: var(--fs-16); font-weight: 600; }
 
 .queue-notice {
@@ -131,11 +129,11 @@ onUnmounted(() => {
 }
 
 .overall-progress { display: flex; align-items: center; gap: 12px; }
-.progress-bar { flex: 1; height: 10px; border-radius: 5px; background: var(--neutral-bg); overflow: hidden; }
-.progress-fill { height: 100%; background: var(--running); transition: width 0.3s; }
-.progress-text { color: var(--ink-muted); font-size: var(--fs-12); }
+.progress-bar { flex: 1; height: 6px; border-radius: 5px; background: var(--neutral-bg); overflow: hidden; }
+.progress-fill { height: 100%; background: var(--brand); transition: width 0.3s; }
+.progress-text { color: var(--ink-muted); font: 13px var(--font-mono); }
 
-.stats { display: flex; flex-wrap: wrap; gap: 16px; font-size: var(--fs-14); }
+.stats { display: flex; flex-wrap: wrap; gap: 16px; overflow-wrap: anywhere; font-size: var(--fs-14); }
 .stat.pass { color: var(--pass); }
 .stat.fail { color: var(--fail); }
 .stat.running { color: var(--running); }

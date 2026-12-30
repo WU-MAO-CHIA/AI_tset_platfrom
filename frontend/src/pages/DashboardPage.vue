@@ -1,127 +1,90 @@
 <template>
-  <ElConfigProvider :locale="zhTw">
-    <div class="page dashboard">
-      <div class="page-header">
-        <div>
-          <h1>監控儀表板</h1>
-          <span class="subtitle">執行佇列與排程的即時狀態，每 {{ REFRESH_SEC }} 秒自動更新</span>
-        </div>
-        <div class="header-actions">
-          <span v-if="data" class="muted">更新於 {{ formatScheduleTime(data.generated_at, data.timezone) }}</span>
-          <ElButton :loading="loading" data-testid="btn-refresh" @click="load">重新整理</ElButton>
-        </div>
+  <div class="page dashboard">
+    <header class="page-heading">
+      <h1>監控儀表板</h1>
+      <div class="inline-actions">
+        <span class="muted">
+          <template v-if="data">上次更新 <time class="mono" :datetime="data.generated_at" :title="data.timezone">{{ clock }}</time> · </template>
+          每 {{ REFRESH_SEC }} 秒更新
+        </span>
+        <button class="btn-secondary" data-testid="btn-refresh" :disabled="loading" @click="load">
+          <AppIcon name="refresh" :size="16" />重新整理
+        </button>
       </div>
+    </header>
+    <p v-if="errorMsg" class="error-text" role="alert" data-testid="dashboard-error">{{ errorMsg }}，將於下次更新時重試。</p>
+    <p v-if="!data && loading" class="muted" role="status">正在載入執行佇列與排程…</p>
 
-      <div v-if="errorMsg" class="error-text" data-testid="dashboard-error">{{ errorMsg }}</div>
-
-      <div class="stats">
-        <div class="stat stat-running">
-          <ElStatistic title="執行中" :value="data?.counts.running ?? 0" data-testid="stat-running">
-          </ElStatistic>
+    <template v-if="data">
+      <section v-for="key in queues" :key="key">
+        <div class="section-heading">
+          <h2 :data-testid="`stat-${key}`">{{ key === 'running' ? '執行中' : '排隊中' }}<span class="section-count">{{ data.counts[key] }}</span></h2>
+          <span v-if="key === 'running'" class="muted">最多同時執行 {{ data.max_concurrent }} 項</span>
         </div>
-        <div class="stat stat-queued">
-          <ElStatistic title="排隊中（尚未執行）" :value="data?.counts.pending ?? 0" data-testid="stat-pending" />
-        </div>
-        <div class="stat">
-          <ElStatistic title="啟用中的排程" :value="data?.counts.schedules_enabled ?? 0" data-testid="stat-schedules">
-            <template #suffix>/ {{ data?.counts.schedules_total ?? '-' }}</template>
-          </ElStatistic>
-        </div>
-      </div>
-
-      <section>
-        <h2>執行中</h2>
-        <ElTable :data="data?.running ?? []" empty-text="目前沒有執行中的項目" data-testid="table-running">
-          <ElTableColumn label="項目" min-width="200">
-            <template #default="{ row }">
-              <RouterLink :to="`/executions/${row.id}`">{{ targetLabel(row) }}</RouterLink>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="來源" min-width="140">
-            <template #default="{ row }">{{ triggerLabel(row) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="開始時間" min-width="150">
-            <template #default="{ row }">{{ time(row.started_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="進度" min-width="220">
-            <template #default="{ row }">
-              <div class="progress">
-                <ElProgress :percentage="percent(row)" :color="'var(--running)'" :show-text="false" />
-                <span class="muted">{{ row.passed_count + row.failed_count }} / {{ row.total_count || '-' }}</span>
-              </div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="狀態" width="110">
-            <template #default="{ row }"><StatusBadge :status="row.status" /></template>
-          </ElTableColumn>
-        </ElTable>
+        <table v-if="data[key].length" class="data-table responsive-table" :data-testid="`table-${key}`">
+          <thead>
+            <tr>
+              <th>項目</th><th>來源</th>
+              <th>{{ key === 'running' ? '開始時間' : '排入時間' }}</th>
+              <th>{{ key === 'running' ? '案例進度' : '排隊順位' }}</th><th>狀態</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, index) in data[key]" :key="row.id">
+              <td class="cell-title"><RouterLink :to="`/executions/${row.id}`">{{ targetLabel(row) }}</RouterLink></td>
+              <td data-label="來源">{{ triggerLabel(row) }}</td>
+              <td :data-label="key === 'running' ? '開始時間' : '排入時間'">
+                <span class="mono">{{ time(key === 'running' ? row.started_at : row.queued_at) }}</span>
+              </td>
+              <td v-if="key === 'running'" data-label="案例進度">
+                <div class="progress">
+                  <progress v-if="row.total_count" :max="row.total_count" :value="row.passed_count + row.failed_count" aria-label="已執行案例" />
+                  <span class="mono">{{ row.passed_count + row.failed_count }} / {{ row.total_count || '–' }}</span>
+                </div>
+              </td>
+              <td v-else data-label="排隊順位"><span class="mono">#{{ index + 1 }}</span></td>
+              <td data-label="狀態"><StatusBadge :status="row.status" /></td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="empty-state">{{ key === 'running' ? '目前沒有執行中的項目' : '目前沒有排隊中的項目' }}</p>
       </section>
 
       <section>
-        <h2>排隊中</h2>
-        <ElTable :data="data?.pending ?? []" empty-text="佇列是空的" data-testid="table-pending">
-          <ElTableColumn label="順位" type="index" width="70" />
-          <ElTableColumn label="項目" min-width="200">
-            <template #default="{ row }">
-              <RouterLink :to="`/executions/${row.id}`">{{ targetLabel(row) }}</RouterLink>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="來源" min-width="140">
-            <template #default="{ row }">{{ triggerLabel(row) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="排入時間" min-width="150">
-            <template #default="{ row }">{{ time(row.queued_at) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="狀態" width="110">
-            <template #default="{ row }"><StatusBadge :status="row.status" /></template>
-          </ElTableColumn>
-        </ElTable>
+        <div class="section-heading">
+          <h2 data-testid="stat-schedules">已啟用排程<span class="section-count">{{ data.counts.schedules_enabled }} / {{ data.counts.schedules_total }}</span></h2>
+          <RouterLink class="inline-actions" to="/schedules">管理排程<AppIcon name="arrow" :size="16" /></RouterLink>
+        </div>
+        <table v-if="data.schedules.length" class="data-table responsive-table" data-testid="table-schedules">
+          <thead><tr><th>排程名稱</th><th>清單</th><th>頻率</th><th>下次執行</th><th>上次結果</th></tr></thead>
+          <tbody>
+            <tr v-for="row in data.schedules" :key="row.id">
+              <td class="cell-title">{{ row.name }}</td>
+              <td data-label="清單"><RouterLink :to="`/checklists/${row.checklist_id}`">{{ row.checklist_name ?? row.checklist_id }}</RouterLink></td>
+              <td data-label="頻率">{{ describeFrequency(row) }}</td>
+              <td data-label="下次執行"><span class="mono" :title="row.timezone">{{ formatScheduleTime(row.next_run_at, row.timezone) }}</span></td>
+              <td data-label="上次結果">
+                <details v-if="row.last_skip_reason"><summary>已略過</summary>{{ row.last_skip_reason }}</details>
+                <RouterLink v-else-if="row.last_execution_id" :to="`/results/${row.last_execution_id}`">
+                  <StatusBadge :status="row.last_execution_status" />
+                </RouterLink>
+                <span v-else class="muted">未執行</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="empty-state">目前沒有啟用的排程</p>
       </section>
-
-      <section>
-        <h2>啟用中的排程</h2>
-        <ElTable :data="data?.schedules ?? []" empty-text="沒有啟用中的排程" data-testid="table-schedules">
-          <ElTableColumn label="名稱" prop="name" min-width="140" />
-          <ElTableColumn label="清單" min-width="160">
-            <template #default="{ row }">
-              <RouterLink :to="`/checklists/${row.checklist_id}`">{{ row.checklist_name ?? row.checklist_id }}</RouterLink>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="頻率" min-width="140">
-            <template #default="{ row }">{{ frequencyLabel(row) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="下次執行" min-width="150">
-            <template #default="{ row }">{{ formatScheduleTime(row.next_run_at, row.timezone) }}</template>
-          </ElTableColumn>
-          <ElTableColumn label="上次結果" width="130">
-            <template #default="{ row }">
-              <span v-if="row.last_skip_reason" class="muted" :title="row.last_skip_reason">已略過</span>
-              <RouterLink v-else-if="row.last_execution_id" :to="`/results/${row.last_execution_id}`">
-                <StatusBadge :status="row.last_execution_status" />
-              </RouterLink>
-              <span v-else>-</span>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </section>
-    </div>
-  </ElConfigProvider>
+    </template>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { ElButton, ElConfigProvider, ElProgress, ElStatistic, ElTable, ElTableColumn } from 'element-plus'
-// 只載入用到元件的樣式，避免整包 element-plus CSS
-import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/progress/style/css'
-import 'element-plus/es/components/statistic/style/css'
-import 'element-plus/es/components/table/style/css'
-import 'element-plus/es/components/table-column/style/css'
-import zhTw from 'element-plus/es/locale/lang/zh-tw'
+import AppIcon from '../components/AppIcon.vue'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import { getDashboard, type Dashboard, type DashboardExecution } from '../services/dashboardApi'
-import type { Schedule } from '../services/scheduleApi'
 import { describeFrequency, formatScheduleTime, triggerLabel } from '../utils/scheduleFormat'
 
 const REFRESH_SEC = 5
@@ -131,6 +94,7 @@ const loading = ref(false)
 const errorMsg = ref('')
 
 async function load() {
+  if (loading.value) return
   loading.value = true
   try {
     data.value = await getDashboard()
@@ -144,56 +108,46 @@ async function load() {
 
 useIntervalFn(load, REFRESH_SEC * 1000, { immediateCallback: true })
 
-function frequencyLabel(r: unknown): string {
-  return describeFrequency(r as Schedule)
-}
+
+const queues = ['running', 'pending'] as const
+const clock = computed(() => data.value && new Date(data.value.generated_at).toLocaleTimeString('zh-TW', {
+  timeZone: data.value.timezone, hour12: false,
+}))
 
 function time(iso: string | null): string {
   return formatScheduleTime(iso, data.value?.timezone ?? 'Asia/Taipei')
 }
 
-// ElTable 的 slot row 型別是寬鬆的 DefaultRow，這裡統一轉回 API 型別
-function targetLabel(r: unknown): string {
-  const row = r as DashboardExecution
+function targetLabel(row: DashboardExecution): string {
   const name = row.target_name ?? row.checklist_id ?? row.source_case_id ?? row.id
   return row.execution_type === 'trial_run' ? `試跑：${name}` : name
-}
-
-function percent(r: unknown): number {
-  const row = r as DashboardExecution
-  if (!row.total_count) return 0
-  return Math.min(100, Math.round(((row.passed_count + row.failed_count) / row.total_count) * 100))
 }
 </script>
 
 <style scoped>
-/* Element Plus 主色改為平台淺藍 */
-.dashboard {
-  --el-color-primary: var(--brand-strong);
-  --el-color-primary-light-3: var(--brand);
-  --el-color-primary-light-9: var(--brand-soft);
-  --el-text-color-primary: var(--ink);
-  --el-border-color-lighter: var(--line);
-  --el-table-header-bg-color: var(--table-head);
+section { margin-top: 32px; }
+.inline-actions, .section-heading .muted { font-size: 13px; }
+a { text-decoration: none; }
+a:hover { text-decoration: underline; }
+.empty-state { padding: 18px 0; border-block: 1px solid var(--line); }
+summary { cursor: pointer; }
+.progress { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+progress { flex: 1; width: 80px; min-width: 32px; height: 6px; appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--brand); }
+progress::-moz-progress-bar { background: var(--brand); }
+@media (min-width: 768px) {
+  table { table-layout: fixed; }
+  th:first-child { width: 27%; }
+  th:nth-child(3), th:nth-child(4) { width: 22%; }
+  th:last-child { width: 112px; }
 }
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
-h1 { margin-bottom: 4px; }
-.subtitle { color: var(--ink-muted); }
-.header-actions { display: flex; align-items: center; gap: 12px; }
-
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 32px; }
-.stat { padding: 16px 20px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-.stat-running { border-left: 4px solid var(--running); }
-.stat-queued { border-left: 4px solid var(--queued); }
-
-section { margin-bottom: 32px; }
-section h2 { margin-bottom: 12px; }
-section :deep(.el-table) { border: 1px solid var(--line); border-radius: var(--radius-lg); }
-
-.progress { display: flex; align-items: center; gap: 10px; }
-.progress :deep(.el-progress) { flex: 1; }
-
+@media (min-width: 768px) and (max-width: 1150px) {
+  th:first-child { width: 23%; }
+  th:last-child { width: 92px; }
+  .data-table :is(th, td) { padding-inline: 10px; }
+}
 @media (max-width: 767px) {
-  .stats { grid-template-columns: 1fr; gap: 10px; }
+  .page-heading .inline-actions { flex: 1 1 100%; justify-content: space-between; }
 }
 </style>

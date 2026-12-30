@@ -10,19 +10,19 @@
     <section class="section">
       <h2>連線清單</h2>
       <p v-if="connections.length === 0" class="empty-state">還沒有任何連線，從下方「新增連線」開始。</p>
-      <table v-else class="data-table">
+      <table v-else class="data-table responsive-table">
         <thead>
           <tr><th>名稱</th><th>狀態</th><th class="col-actions"></th></tr>
         </thead>
         <tbody>
           <tr v-for="conn in connections" :key="conn.id" :class="{ selected: conn.id === selectedConnId }">
-            <td class="conn-name">{{ conn.name }}</td>
-            <td>
+            <td class="conn-name cell-title">{{ conn.name }}</td>
+            <td data-label="狀態">
               <span v-if="conn.last_test_success === true" class="badge badge-pass">連線正常</span>
               <span v-else-if="conn.last_test_success === false" class="badge badge-fail">連線失敗</span>
               <span v-else class="badge">未測試</span>
             </td>
-            <td class="col-actions">
+            <td class="col-actions cell-actions">
               <button class="btn-secondary" @click="handleTest(conn.id)">測試連線</button>
               <button class="btn-secondary" @click="selectConnection(conn.id)">查詢</button>
             </td>
@@ -33,7 +33,7 @@
 
     <section v-if="selectedConnId" class="section">
       <h2>執行查詢 <span class="muted">{{ selectedConnName }}</span></h2>
-      <textarea v-model="querySQL" placeholder="SELECT * FROM table_name LIMIT 10" rows="4" class="sql-input" />
+      <textarea aria-label="SQL 查詢" spellcheck="false" v-model="querySQL" placeholder="SELECT * FROM table_name LIMIT 10" rows="4" class="sql-input" />
       <div class="form-actions">
         <button class="btn-primary" :disabled="!querySQL" @click="handleQuery">執行查詢</button>
         <span v-if="queryError" class="error-text">{{ queryError }}</span>
@@ -162,7 +162,8 @@ tr.selected td { background: var(--brand-soft); }
 .sql-input { width: 100%; font-family: var(--font-mono); resize: vertical; }
 
 .create-form { display: grid; gap: 16px; max-width: 560px; }
-.field { display: grid; gap: 6px; }
+.field { display: grid; gap: 6px; min-width: 0; }
+.field input { min-width: 0; }
 .field span { font-size: var(--fs-12); color: var(--ink-muted); }
 
 .form-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }

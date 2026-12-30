@@ -1,14 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AdminPage from '../../src/pages/AdminPage.vue'
-import { createUser, listUsers, updateUser } from '../../src/services/adminApi'
+import { confirmAction } from '../../src/composables/useConfirm'
+import { createUser, listUsers, updateUser, listSystemCategories, deleteSystemCategory } from '../../src/services/adminApi'
 
+vi.mock('../../src/composables/useConfirm', () => ({ confirmAction: vi.fn() }))
 const setActiveModel = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('../../src/services/adminApi', () => ({
   listUsers: vi.fn().mockResolvedValue([]),
   createUser: vi.fn().mockResolvedValue(undefined),
   updateUser: vi.fn().mockResolvedValue(undefined),
+  deleteSystemCategory: vi.fn(),
   listSystemCategories: vi.fn().mockResolvedValue([]),
   getLlmKeyStatus: vi.fn().mockResolvedValue({
     anthropic_key_set: true,
@@ -110,5 +113,24 @@ describe('AdminPage — LLM 設定（金鑰唯讀 + 啟用模型可切換）', (
     await select.setValue('ollama:gemma4:e4b')
     await flushPromises()
     expect(setActiveModel).toHaveBeenCalledWith('ollama:gemma4:e4b')
+  })
+})
+
+describe('AdminPage — 系統別管理', () => {
+  it('取消確認時不送出刪除請求，確認後才刪除', async () => {
+    vi.mocked(listSystemCategories).mockResolvedValueOnce([{ id: 'cat1', name: '會員', created_at: '2026-01-01' }])
+    vi.mocked(confirmAction).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const wrapper = mount(AdminPage)
+    await flushPromises()
+    await wrapper.findAll('.tab-btn')[1].trigger('click')
+    const remove = wrapper.get('td.actions .btn-danger')
+    await remove.trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledOnce()
+    expect(deleteSystemCategory).not.toHaveBeenCalled()
+    await remove.trigger('click')
+    await flushPromises()
+    expect(deleteSystemCategory).toHaveBeenCalledWith('cat1')
+    expect(wrapper.find('td.actions').exists()).toBe(false)
   })
 })

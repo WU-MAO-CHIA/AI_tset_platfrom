@@ -3,7 +3,7 @@
     <h1>建立測試案例</h1>
 
     <!-- Tab 導覽 -->
-    <div class="tabs">
+    <div class="tabs case-tabs">
       <button
         class="tab-btn"
         :class="{ active: activeTab === 'basic' }"
@@ -27,7 +27,7 @@
         :main-steps="mainSteps"
         :selected-model="selectedModel"
         @update:main-steps="mainSteps = $event"
-        @rf-buffered="uploadedRfCode = $event"
+        @rf-buffered="onBuffered"
         @saved="onSaved"
         @trial-run="onTrialRun"
       />
@@ -35,26 +35,28 @@
 
     <!-- Tab 2：測試步驟（左：AI Chat，右：RF 預覽） -->
     <div v-show="activeTab === 'steps'" class="tab-content">
-      <div class="split-layout">
-        <section class="left-col">
+      <ScriptWorkspace>
+        <template #chat>
           <AIChatPanel
             :selected-model="selectedModel"
-            :rf-code-context="uploadedRfCode"
+            :rf-code-context="uploadedRfCode ?? (rfCode || null)"
             @rf-updated="rfCode = $event"
           />
-        </section>
-        <section class="right-col">
+        </template>
+        <template #script>
           <RFCodePreview
             :main-steps="mainSteps"
             :selected-model="selectedModel"
-            :rf-code-override="rfCode"
+            :rf-code-override="rfCode || uploadedRfCode || undefined"
             :chat-mode="true"
+            @script-applied="applyDraft"
           />
-        </section>
-      </div>
+        </template>
+      </ScriptWorkspace>
       <div class="tab2-save-bar">
+        <span v-if="uploadedRfCode && rfCode && uploadedRfCode !== rfCode" class="muted">儲存時會使用上傳的腳本。若要改用預覽內容，請先在「編輯腳本」中套用。</span>
         <span v-if="saveRfError" class="error">{{ saveRfError }}</span>
-        <button class="btn-save-tab2" :disabled="savingRf" @click="saveFromTab2">
+        <button class="btn-save-tab2 btn-primary" :disabled="savingRf" @click="saveFromTab2">
           {{ savingRf ? '儲存中...' : '儲存案例' }}
         </button>
       </div>
@@ -63,11 +65,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import apiClient from '../services/apiClient'
 import { caseApi } from '../services/caseApi'
 import TestCaseForm from '../components/TestCaseForm/index.vue'
+import ScriptWorkspace from '../components/ScriptWorkspace.vue'
 import AIChatPanel from '../components/AIChatPanel/index.vue'
 import RFCodePreview from '../components/RFCodePreview/index.vue'
 
@@ -92,9 +95,27 @@ onMounted(async () => {
   }
 })
 
-function saveFromTab2() {
-  const submitBtn = formRef.value?.$el?.querySelector('button[type="submit"]') as HTMLButtonElement | null
-  submitBtn?.click()
+function onBuffered(content: string | null) {
+  uploadedRfCode.value = content
+  if (content) rfCode.value = ''
+}
+
+function applyDraft(content: string) {
+  if (uploadedRfCode.value) formRef.value?.onRfFileLoaded(content)
+  else rfCode.value = content
+}
+
+async function saveFromTab2() {
+  const form = formRef.value?.$el as HTMLFormElement | undefined
+  if (!form) return
+  // 讓瀏覽器在可見的分頁提示缺少的必填欄位。
+  if (!form.checkValidity()) {
+    activeTab.value = 'basic'
+    await nextTick()
+    form.reportValidity()
+    return
+  }
+  form.querySelector<HTMLButtonElement>('button[type="submit"]')?.click()
 }
 
 async function onSaved(id: string) {
@@ -126,81 +147,16 @@ function onTrialRun(executionId: string) {
 </script>
 
 <style scoped>
-.page { padding: 24px; }
-h1 { margin-bottom: 16px; font-size: 22px; }
-
-.tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 20px;
-  border-bottom: 2px solid #e5e7eb;
-}
-
-.tab-btn {
-  padding: 10px 20px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 14px;
-  color: #6b7280;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -2px;
-  transition: all 0.15s;
-}
-
-.tab-btn.active {
-  color: var(--brand-strong);
-  border-bottom-color: var(--brand-strong);
-  font-weight: 600;
-}
-
-.tab-content { min-height: 400px; }
-
-.split-layout {
-  display: grid;
-  grid-template-columns: 1fr 1.2fr;
-  gap: 24px;
-  align-items: start;
-  height: calc(100vh - 200px);
-}
-
-.left-col, .right-col {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-
-@media (max-width: 767px) {
-  .split-layout {
-    grid-template-columns: 1fr;
-    height: auto;
-  }
-}
+h1 { margin-bottom: 16px; }
 
 .tab2-save-bar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 12px;
   padding: 12px 0 0;
 }
 
-.tab2-save-bar .error { color: red; font-size: 13px; }
-
-.btn-save-tab2 {
-  padding: 8px 20px;
-  background: var(--brand);
-  color: var(--brand-ink);
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.btn-save-tab2:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
+.tab2-save-bar .error { color: var(--fail); font-size: 13px; }
 </style>

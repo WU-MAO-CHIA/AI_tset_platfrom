@@ -1,13 +1,13 @@
 <template>
   <div class="page" v-if="checklist">
     <!-- 頁首 -->
-    <div class="page-header">
+    <div class="page-header page-heading">
       <div>
         <h1>{{ checklist.name }}</h1>
         <span class="subtitle">測試清單</span>
       </div>
       <div class="actions">
-        <button class="btn-secondary" @click="$router.push('/checklists')">← 返回</button>
+        <button class="btn-secondary" @click="$router.push('/checklists')"><AppIcon name="back" :size="16" />返回</button>
         <button v-if="authStore.isEditor" class="btn-secondary" @click="$router.push(`/checklists/${checklist.id}/cases`)">
           管理案例
         </button>
@@ -73,7 +73,7 @@
       <div v-if="checklist.items.length === 0" class="empty">
         尚無案例，點擊「管理案例」新增
       </div>
-      <table v-else class="data-table case-table">
+      <table v-else class="data-table responsive-table case-table">
         <thead>
           <tr>
             <th class="col-expand"></th>
@@ -87,16 +87,16 @@
         <tbody>
           <template v-for="(item, idx) in checklist.items" :key="item.id">
             <tr>
-              <td class="col-expand">
-                <button class="expand-btn" @click="toggleExpand(item.test_case_id)" :title="expandedRows.has(item.test_case_id) ? '收合' : '展開'">
+              <td class="col-expand" data-label="測試資料">
+                <button class="expand-btn" :aria-expanded="expandedRows.has(item.test_case_id)" @click="toggleExpand(item.test_case_id)" :title="expandedRows.has(item.test_case_id) ? '收合' : '展開'">
                   {{ expandedRows.has(item.test_case_id) ? '▼' : '▶' }}
                 </button>
               </td>
-              <td>{{ idx + 1 }}</td>
-              <td>{{ item.test_case?.case_number ?? item.test_case_id }}</td>
-              <td>{{ item.test_case?.name ?? '-' }}</td>
-              <td>{{ item.test_case?.system_category ?? '-' }}</td>
-              <td>{{ environmentName(item.test_case?.runner_environment_id) }}</td>
+              <td data-label="順序">{{ idx + 1 }}</td>
+              <td data-label="案例編號" class="mono">{{ item.test_case?.case_number ?? item.test_case_id }}</td>
+              <td class="cell-title">{{ item.test_case?.name ?? '-' }}</td>
+              <td data-label="系統別">{{ item.test_case?.system_category ?? '-' }}</td>
+              <td data-label="執行環境">{{ environmentName(item.test_case?.runner_environment_id) }}</td>
             </tr>
             <tr v-if="expandedRows.has(item.test_case_id)" class="expanded-row">
               <td colspan="6" class="expanded-cell">
@@ -105,7 +105,7 @@
                     <div v-if="(itemsMap.get(item.test_case_id)!.test_data ?? []).length === 0" class="no-test-data">
                       此案例無測試資料
                     </div>
-                    <table v-else class="test-data-table">
+                    <table v-else class="test-data-table responsive-table">
                       <thead>
                         <tr>
                           <th>易讀名稱</th>
@@ -117,12 +117,12 @@
                       </thead>
                       <tbody>
                         <tr v-for="td in itemsMap.get(item.test_case_id)!.test_data" :key="td.id">
-                          <td class="td-readonly">{{ td.field_name }}</td>
-                          <td class="td-readonly">{{ td.rf_variable ?? '' }}</td>
-                          <td class="td-readonly">{{ td.field_value ?? '' }}</td>
-                          <td class="td-readonly">{{ td.description ?? '' }}</td>
-                          <td>
-                            <input
+                          <td class="td-readonly" data-label="易讀名稱">{{ td.field_name }}</td>
+                          <td class="td-readonly" data-label="RF 變數">{{ td.rf_variable ?? '' }}</td>
+                          <td class="td-readonly" data-label="預設值">{{ td.field_value ?? '' }}</td>
+                          <td class="td-readonly" data-label="說明">{{ td.description ?? '' }}</td>
+                          <td data-label="實際值">
+                            <input :aria-label="td.field_name + ' 的實際值'"
                               class="actual-input"
                               type="text"
                               :value="getLocalActual(item.test_case_id, td.field_name) ?? (itemsMap.get(item.test_case_id)!.actual_values[td.field_name] ?? '')"
@@ -159,7 +159,7 @@
     <div class="section" data-testid="execution-history">
       <h2>執行歷史</h2>
       <div v-if="executions.length === 0" class="empty">尚無執行紀錄</div>
-      <table v-else class="data-table history-table">
+      <table v-else class="data-table responsive-table history-table">
         <thead>
           <tr><th>執行 ID</th><th>狀態</th><th>觸發</th><th>開始時間</th><th>通過</th><th>失敗</th></tr>
         </thead>
@@ -170,12 +170,12 @@
             class="clickable"
             @click="$router.push(`/results/${ex.id}`)"
           >
-            <td class="mono">{{ ex.id.slice(0, 8) }}</td>
-            <td><StatusBadge :status="ex.status" /></td>
-            <td>{{ triggerLabel(ex) }}</td>
-            <td>{{ formatDateTime(ex.started_at) }}</td>
-            <td>{{ ex.passed_count }}</td>
-            <td>{{ ex.failed_count }}</td>
+            <td class="cell-title"><button class="history-id mono" @click.stop="$router.push(`/results/${ex.id}`)">{{ ex.id.slice(0, 8) }}</button></td>
+            <td data-label="狀態"><StatusBadge :status="ex.status" :failed-count="ex.failed_count" /></td>
+            <td data-label="觸發">{{ triggerLabel(ex) }}</td>
+            <td data-label="開始時間"><span class="mono">{{ formatDateTime(ex.started_at) }}</span></td>
+            <td data-label="通過">{{ ex.passed_count }}</td>
+            <td data-label="失敗">{{ ex.failed_count }}</td>
           </tr>
         </tbody>
       </table>
@@ -229,6 +229,7 @@ import CiTokenPanel from '../components/CiTokenPanel.vue'
 import ChecklistWorkflowForm from '../components/ChecklistWorkflowForm.vue'
 import RunnerEnvironmentSelect from '../components/RunnerEnvironmentSelect/index.vue'
 import { kindOf, listEnvironments, type EnvironmentKind, type RunnerEnvironment } from '../services/runnerEnvironmentApi'
+import AppIcon from '../components/AppIcon.vue'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import { confirmAction } from '../composables/useConfirm'
 import { triggerLabel } from '../utils/scheduleFormat'
@@ -435,7 +436,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+.page-header { align-items: flex-start; }
+.page-header, dd { overflow-wrap: anywhere; }
+.env-row label, .env-row select { max-width: 100%; min-width: 0; }
+
 h1 { margin-bottom: 4px; }
 .subtitle { color: var(--ink-muted); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -449,8 +453,7 @@ h1 { margin-bottom: 4px; }
 dl { display: grid; grid-template-columns: 100px 1fr; gap: 6px 16px; }
 dt { font-weight: 600; color: var(--ink-muted); }
 
-.col-expand { width: 36px; }
-.mono { font-family: var(--font-mono); font-size: var(--fs-12); }
+@media (min-width: 768px) { .col-expand { width: 36px; } }
 
 .expand-btn {
   background: none;
@@ -465,7 +468,7 @@ dt { font-weight: 600; color: var(--ink-muted); }
 
 .expanded-row > td.expanded-cell {
   padding: 0;
-  background: var(--brand-soft);
+  background: var(--surface);
 }
 
 .test-data-area { padding: 12px 16px 16px 48px; }
@@ -478,9 +481,9 @@ dt { font-weight: 600; color: var(--ink-muted); }
   color: var(--brand-ink-muted);
   padding: 6px 10px;
   text-align: left;
-  border-bottom: 1px solid var(--brand-line);
+  border-bottom: 1px solid var(--line);
 }
-.test-data-table td { padding: 4px 8px; border-bottom: 1px solid var(--brand-line); }
+.test-data-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .td-readonly { color: var(--ink); }
 
 .actual-input { width: 100%; padding: 4px 8px; font-size: var(--fs-12); }
@@ -492,15 +495,19 @@ dt { font-weight: 600; color: var(--ink-muted); }
 .error-banner { background: var(--fail-bg); color: var(--fail); padding: 10px 16px; border-radius: var(--radius); margin-top: 16px; }
 .loading-page, .not-found { padding: 60px; text-align: center; color: var(--ink-muted); }
 
-.modal-overlay { position: fixed; inset: 0; background: rgba(14, 42, 68, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-.modal { background: var(--paper); border-radius: var(--radius-lg); padding: 24px; min-width: 360px; }
-.modal h3 { font-size: var(--fs-20); font-weight: 600; margin-bottom: 16px; }
-.modal label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; color: var(--ink-muted); }
-.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+.modal h3 { font-size: var(--fs-16); }
+.modal label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 
 @media (max-width: 767px) {
   .page-header { flex-direction: column; }
   .actions { justify-content: flex-start; }
-  .case-table, .history-table { display: block; overflow-x: auto; }
+  .col-expand { order: 1; }
+  .expand-btn { width: 36px; min-height: 36px; background: var(--surface); }
+  .case-table > tbody > tr:has(.expand-btn[aria-expanded="true"]) { margin-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .case-table .expanded-row { padding: 0; border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); overflow: hidden; }
+  .test-data-area { width: 100%; padding: 10px; }
+  .test-data-table td { padding: 4px 0; border-bottom: 0; }
+  .test-data-table tr:last-child { margin-bottom: 0; }
+  .actual-input { min-width: 0; }
 }
 </style>

@@ -1,28 +1,40 @@
 <template>
-  <div class="result-page">
-    <div class="page-header">
-      <h1>執行結果</h1>
-      <div class="header-actions">
-        <button class="btn-secondary" @click="goBack">返回</button>
-        <button class="btn-primary" :disabled="!execution" @click="handleExportReport">匯出報告</button>
+  <div class="page result-page">
+    <header class="page-heading">
+      <div class="inline-actions">
+        <h1>執行結果</h1>
+        <StatusBadge v-if="execution" :status="execution.status" :failed-count="execution.failed_count" />
       </div>
-    </div>
-    <div v-if="loading" class="loading">正在取得執行結果…</div>
-
-    <div v-else-if="fetchError" class="fetch-error">
-      <p>{{ fetchError }}</p>
-      <button class="btn-secondary" @click="fetchResults">重試</button>
-    </div>
-
-    <template v-else>
-      <div v-if="execution" class="execution-summary">
-        <span>執行 ID：{{ execution.id }}</span>
-        <span>狀態：{{ executionStatusLabel(execution.status) }}</span>
-        <span v-if="execution.schedule_id" data-testid="schedule-trigger">{{ triggerLabel(execution) }}</span>
-        <span>通過：{{ execution.passed_count }}</span>
-        <span>失敗：{{ execution.failed_count }}</span>
+      <div class="inline-actions">
+        <button class="btn-secondary" @click="goBack"><AppIcon name="back" :size="16" />返回</button>
+        <button class="btn-primary" :disabled="!execution || exporting" @click="handleExportReport">
+          <AppIcon name="download" :size="16" />{{ exporting ? '匯出中…' : '匯出報告' }}
+        </button>
       </div>
-
+    </header>
+    <p v-if="loading" role="status" class="muted">正在載入測試結果…</p>
+    <div v-else-if="fetchError" class="inline-actions error-text" role="alert">
+      {{ fetchError }}<button class="btn-secondary" @click="fetchResults">重試</button>
+    </div>
+    <template v-else-if="execution">
+      <p v-if="exportError" role="alert" class="error-text">{{ exportError }}</p>
+      <div class="execution-summary">
+        <div class="run-meta">
+          <span>執行 ID</span><span class="mono">{{ execution.id }}</span>
+          <span v-if="execution.schedule_id" data-testid="schedule-trigger">{{ triggerLabel(execution) }}</span>
+        </div>
+        <div class="distribution">
+          <div class="counts">
+            <span>案例 <b>{{ execution.total_count }}</b></span>
+            <span class="passed">通過 <b>{{ execution.passed_count }}</b></span>
+            <span class="failed">失敗 <b>{{ execution.failed_count }}</b></span>
+          </div>
+          <div v-if="execution.total_count" class="bar" aria-hidden="true">
+            <span class="passed" :style="{ width: execution.passed_count / execution.total_count * 100 + '%' }" />
+            <span class="failed" :style="{ width: execution.failed_count / execution.total_count * 100 + '%' }" />
+          </div>
+        </div>
+      </div>
       <p v-if="streamMessage" role="status">{{ streamMessage }}</p>
 
       <div v-if="execution?.status === 'interrupted'" class="interrupted-notice" data-testid="interrupted-notice">
@@ -33,15 +45,24 @@
         此執行已取消。
       </div>
 
-      <div v-if="caseResults.length" class="case-results" data-testid="case-results">
-        <h2>案例結果</h2>
-        <table class="results-table">
-          <thead><tr><th>案例編號</th><th>名稱</th><th>執行環境</th><th>狀態</th><th>耗時(ms)</th><th>失敗訊息</th></tr></thead>
+      <section class="case-results" data-testid="case-results">
+        <div class="section-heading">
+          <h2>案例結果<span class="section-count">{{ visibleCases.length }}</span></h2>
+          <label v-if="issues.length" class="inline-actions">
+            <input v-model="onlyIssues" type="checkbox" />只顯示異常與略過（{{ issues.length }}）
+          </label>
+        </div>
+        <table v-if="visibleCases.length" class="data-table responsive-table">
+          <thead><tr><th>案例編號</th><th>案例名稱與訊息</th><th>執行環境</th><th>狀態</th><th class="align-end">耗時</th></tr></thead>
           <tbody>
-            <tr v-for="cr in caseResults" :key="cr.id" :class="`row-${cr.status}`">
-              <td>{{ cr.case_number }}</td>
-              <td>
-                {{ cr.case_name }}
+            <tr v-for="cr in visibleCases" :key="cr.id">
+              <td data-label="案例編號"><span class="mono">{{ cr.case_number }}</span></td>
+              <td class="cell-title">
+                <button v-if="canSelect" class="case-link" :title="`查看 ${cr.case_number} 的 RF 報告`" @click="showReport(cr.case_number)">
+                  {{ cr.case_name }}
+                </button>
+                <span v-else>{{ cr.case_name }}</span>
+                <pre v-if="cr.failure_message" class="failure-msg">{{ cr.failure_message }}</pre>
                 <details v-if="cr.data_iterations?.length">
                   <summary>{{ cr.data_iterations.length }} 筆動態測資</summary>
                   <ul>
@@ -52,26 +73,26 @@
                   </ul>
                 </details>
               </td>
-              <td data-testid="result-env">{{ cr.runner_environment_name || '-' }}</td>
-              <td>{{ statusLabel(cr.status) }}</td>
-              <td>{{ cr.elapsed_ms ?? '-' }}</td>
-              <td class="failure-msg">{{ cr.failure_message || '-' }}</td>
+              <td data-label="執行環境" data-testid="result-env">{{ cr.runner_environment_name || '—' }}</td>
+              <td data-label="狀態"><StatusBadge :status="cr.status" :label="statusLabel(cr.status)" /></td>
+              <td data-label="耗時" class="align-end"><span class="mono">{{ cr.elapsed_ms == null ? '—' : cr.elapsed_ms.toLocaleString() + ' ms' }}</span></td>
             </tr>
           </tbody>
         </table>
-      </div>
+        <p v-else class="muted">目前沒有案例結果。</p>
+      </section>
 
-      <div class="rf-report-tab">
-        <template v-if="execution && isFinished(execution.status)">
-          <!-- checklist 多案例時顯示案例選擇器 -->
-          <div v-if="!execution.source_case_id && caseResults.length > 1" class="case-selector">
-            <label>選擇案例：</label>
-            <select v-model="selectedReportCase" @change="checkReportAvailable">
-              <option v-for="cr in caseResults" :key="cr.case_number" :value="cr.case_number">
-                {{ cr.case_number }} — {{ cr.case_name }}
-              </option>
-            </select>
-          </div>
+      <section ref="reportSection" tabindex="-1">
+        <div class="section-heading">
+          <h2>RF 測試報告</h2>
+          <select v-if="canSelect" v-model="selectedReportCase" aria-label="選擇報告案例" @change="checkReportAvailable">
+            <option v-for="cr in caseResults" :key="cr.id" :value="cr.case_number">
+              {{ cr.case_number }} — {{ cr.case_name }}
+            </option>
+          </select>
+        </div>
+        <p v-if="checking" class="muted" role="status">正在載入 RF 測試報告…</p>
+        <template v-else-if="isFinished(execution.status)">
           <iframe
             v-if="reportAvailable"
             :key="`report-${reportPath}`"
@@ -80,7 +101,6 @@
             title="RF 測試報告"
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           />
-          <div v-else-if="checkingReport" class="rf-report-placeholder" role="status">正在載入 RF 測試報告…</div>
           <div v-else class="rf-report-placeholder" data-testid="rf-report-missing">
             尚無 RF 測試報告{{ missingReason ? `：${missingReason}` : '' }}
           </div>
@@ -88,7 +108,7 @@
         <div v-else class="rf-report-placeholder">
           執行進行中，報告生成後可查閱
         </div>
-      </div>
+      </section>
     </template>
   </div>
 </template>
@@ -99,12 +119,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { getExecution, getExecutionResults, exportReport, getRfReportStatus, isTerminalEvent, streamExecution, type ExecutionRecord, type CaseResultItem } from '../services/executionApi'
 import { useExecutionStore } from '../stores/executionStore'
 import { triggerLabel } from '../utils/scheduleFormat'
+import AppIcon from '../components/AppIcon.vue'
+import StatusBadge from '../components/StatusBadge/index.vue'
 
 const route = useRoute()
 const router = useRouter()
-
 const store = useExecutionStore()
-const checkingReport = ref(false)
+
 const loading = ref(true)
 const fetchError = ref<string | null>(null)
 const streamMessage = ref<string | null>(null)
@@ -114,6 +135,15 @@ const selectedReportCase = ref<string>('')
 const reportAvailable = ref(false)
 const reportPath = ref<string>('report.html')
 const missingReason = ref('')
+const checking = ref(false)
+const exporting = ref(false)
+const exportError = ref('')
+const onlyIssues = ref(false)
+const issues = computed(() => caseResults.value.filter(row => ['failed', 'error', 'timeout', 'skipped'].includes(row.status)))
+const visibleCases = computed(() => onlyIssues.value ? issues.value : caseResults.value)
+const reportSection = ref<HTMLElement>()
+const canSelect = computed(() => execution.value && isFinished(execution.value.status)
+  && !execution.value.source_case_id && caseResults.value.length > 1)
 
 // trial run → 報告在根目錄；checklist → 報告在 {case_number}/ 子目錄
 const rfReportPrefix = computed(() => {
@@ -139,6 +169,7 @@ function showSnapshot(data: unknown): boolean {
   if (!record || record.id !== executionId.value || !isFinished(record.status) || !Array.isArray(items)) return false
   execution.value = record
   caseResults.value = items
+  selectedReportCase.value = items[0]?.case_number ?? ''
   loading.value = false
   const path = record.first_report_path
   if (path && (path === rfReportPrefix.value + 'report.html' || (record.parallel_mode && path === 'report.html'))) {
@@ -160,6 +191,7 @@ async function fetchResults() {
     if (request !== requestId) return
     execution.value = record
     caseResults.value = data.items
+    selectedReportCase.value = data.items[0]?.case_number ?? ''
     if (isFinished(record.status)) {
       void checkReportAvailable()
     } else if (!evtSource) {
@@ -193,19 +225,6 @@ function isFinished(status: string): boolean {
   return FINISHED_STATUSES.includes(status)
 }
 
-function executionStatusLabel(status: string): string {
-  switch (status) {
-    case 'pending': return '排隊中'
-    case 'running': return '執行中'
-    case 'completed': return '完成'
-    case 'failed': return '失敗'
-    case 'error': return '錯誤'
-    case 'interrupted': return '已中斷'
-    case 'cancelled': return '已取消'
-    default: return status
-  }
-}
-
 function statusLabel(status: string): string {
   switch (status) {
     case 'passed': return '通過'
@@ -217,38 +236,38 @@ function statusLabel(status: string): string {
   }
 }
 
+function showReport(caseNumber: string) {
+  if (selectedReportCase.value !== caseNumber) {
+    selectedReportCase.value = caseNumber
+    checkReportAvailable()
+  }
+  reportSection.value?.focus({ preventScroll: true })
+  reportSection.value?.scrollIntoView?.()
+}
+
 async function checkReportAvailable() {
   const request = ++reportRequest
-  checkingReport.value = true
+  checking.value = true
   reportAvailable.value = false
   missingReason.value = ''
   const primary = `${rfReportPrefix.value}report.html`
+  const paths = execution.value?.parallel_mode && primary !== 'report.html' ? [primary, 'report.html'] : [primary]
   try {
-    const res = await getRfReportStatus(executionId.value, primary)
-    if (request !== reportRequest) return
-    if (res.available) {
-      reportPath.value = primary
-      reportAvailable.value = true
-      return
-    }
-    if (execution.value?.parallel_mode && primary !== 'report.html') {
-      const rootRes = await getRfReportStatus(executionId.value, 'report.html')
+    for (const path of paths) {
+      const res = await getRfReportStatus(executionId.value, path)
       if (request !== reportRequest) return
-      if (rootRes.available) {
-        reportPath.value = 'report.html'
+      if (res.available) {
+        reportPath.value = path
         reportAvailable.value = true
         return
       }
     }
+    const selected = caseResults.value.find(cr => cr.case_number === selectedReportCase.value)
+    missingReason.value = selected?.failure_message || '報告尚未生成'
   } catch {
-    if (request !== reportRequest) return
+    if (request === reportRequest) missingReason.value = '無法確認報告狀態，請稍後重試'
   } finally {
-    if (request === reportRequest) checkingReport.value = false
-  }
-  if (!reportAvailable.value) {
-    // 優先顯示第一個失敗案例的原因，否則給通用說明
-    const failed = caseResults.value.find((cr) => cr.failure_message)
-    missingReason.value = failed?.failure_message || '報告尚未生成'
+    if (request === reportRequest) checking.value = false
   }
 }
 
@@ -263,13 +282,24 @@ function goBack() {
 }
 
 async function handleExportReport() {
-  if (execution.value) {
+  if (!execution.value || exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
     await exportReport(execution.value.id)
+  } catch {
+    exportError.value = '無法匯出報告，請稍後再試。'
+  } finally {
+    exporting.value = false
   }
 }
 
 watch(executionId, (id, _, onCleanup) => {
   if (!id) return
+  checking.value = false
+  onlyIssues.value = false
+  exportError.value = ''
+  missingReason.value = ''
   execution.value = null
   caseResults.value = []
   selectedReportCase.value = ''
@@ -292,100 +322,42 @@ watch(executionId, (id, _, onCleanup) => {
 </script>
 
 <style scoped>
-.result-page {
-  padding: 24px;
-  max-width: 1200px;
-  margin: 0 auto;
-}
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
 .execution-summary {
-  display: flex;
-  gap: 24px;
-  padding: 12px 16px;
-  background: #f5f5f5;
-  border-radius: 6px;
-  margin-bottom: 16px;
-  font-size: 14px;
-  color: #555;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 16px 32px;
+  padding: 18px 0; border-block: 1px solid var(--line);
 }
-.rf-report-tab {
-  display: flex;
-  flex-direction: column;
+.run-meta { flex: 1 1 320px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.run-meta .mono { color: var(--ink); }
+.distribution { flex: 1 1 240px; max-width: 340px; }
+.counts { display: flex; justify-content: space-between; align-items: baseline; }
+.counts b { font: 600 18px var(--font-mono); }
+.passed { color: var(--pass); }
+.failed { color: var(--fail); }
+.bar { display: flex; margin-top: 8px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bar span { background: currentColor; }
+.interrupted-notice { margin-top: 16px; padding: 10px 14px; border-radius: var(--radius); background: var(--queued-bg); color: var(--queued); }
+section { margin-top: 32px; }
+section:focus { outline: none; }
+label, summary { cursor: pointer; font-size: 13px; color: var(--ink-muted); }
+input { width: 16px; height: 16px; }
+.case-link { color: var(--brand-strong); padding: 0; border: none; background: none; text-align: left; overflow-wrap: anywhere; }
+.case-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.failure-msg { margin-top: 6px; white-space: pre-wrap; max-height: 12em; overflow: auto; color: var(--ink-muted); font: 13px/1.6 var(--font-mono); }
+details { margin-top: 6px; font-size: 14px; font-weight: 400; }
+ul { padding-left: 20px; line-height: 2; }
+select { width: min(400px, 100%); }
+.rf-iframe { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.rf-report-placeholder { padding: 24px; color: var(--ink-muted); background: var(--surface); border-radius: var(--radius); overflow-wrap: anywhere; }
+@media (min-width: 768px) {
+  table { table-layout: fixed; }
+  th:first-child { width: 16%; }
+  th:nth-child(3) { width: 17%; }
+  th:nth-child(4) { width: 110px; }
+  th:last-child { width: 126px; }
+  .data-table :deep(.badge) { white-space: normal; }
 }
-.case-results { margin-bottom: 16px; }
-.case-results h2 { font-size: 16px; margin-bottom: 8px; }
-.results-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.results-table th, .results-table td { padding: 8px; border-bottom: 1px solid #eee; text-align: left; }
-.results-table th { background: #f5f5f5; }
-.row-failed td, .row-error td { color: #b91c1c; }
-.row-passed td:first-child { color: #047857; }
-.failure-msg { max-width: 420px; word-break: break-word; white-space: pre-wrap; }
-.rf-iframe {
-  width: 100%;
-  height: 80vh;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
-}
-.case-selector {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-  font-size: 14px;
-  color: #555;
-}
-.case-selector select {
-  padding: 4px 8px;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 14px;
-}
-.rf-report-placeholder {
-  padding: 40px;
-  text-align: center;
-  color: #888;
-  background: #fafafa;
-  border: 1px dashed #ccc;
-  border-radius: 6px;
-}
-.btn-primary {
-  padding: 8px 16px;
-  background: #1976d2;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.interrupted-notice {
-  margin-bottom: 16px;
-  padding: 10px 14px;
-  border-radius: 6px;
-  background: #fff4e5;
-  color: #8a5300;
-}
-.fetch-error {
-  padding: 40px;
-  text-align: center;
-  color: #dc2626;
-}
-.fetch-error button {
-  margin-top: 12px;
-}
-.btn-secondary {
-  padding: 8px 16px;
-  background: #fff;
-  color: #555;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  cursor: pointer;
+@media (max-width: 767px) {
+  .responsive-table td.cell-title { display: block; }
+  .distribution { max-width: none; }
 }
 </style>

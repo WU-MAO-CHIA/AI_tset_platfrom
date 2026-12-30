@@ -46,7 +46,8 @@ apiClient.interceptors.response.use(
     const message = Array.isArray(detail)
       ? detail.find((item) => typeof item?.msg === 'string')?.msg?.replace(/^Value error, /, '')
       : typeof detail === 'string' ? detail : detail?.message
-    return Promise.reject(new Error(message ?? data?.message ?? error.message))
+    // 保留結構化錯誤，例如刪除案例時需要列出仍在引用它的清單。
+    return Promise.reject(Object.assign(new Error(message ?? data?.message ?? error.message), { detail }))
   }
 )
 
