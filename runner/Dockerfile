@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # AutoTest runner：在獨立容器執行 Robot Framework 測試，容器裡沒有後端的金鑰與資料庫。
-FROM node:22-bookworm-slim AS node
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -17,12 +17,13 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 WORKDIR /opt/runner
-COPY requirements.txt .
+COPY requirements.txt requirements-build.txt ./
 # rfbrowser init 需要 Chromium 的系統相依套件：借用 Python Playwright 的 install-deps 安裝後移除
-RUN pip install -r requirements.txt playwright==1.49.1 \
+RUN python -m pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-build.txt \
  && python -m playwright install-deps chromium \
  && rfbrowser init chromium \
  && pip uninstall -y playwright \
+ && python -m pip check \
  && rm -rf /root/.npm /root/.cache /var/lib/apt/lists/*
 
 COPY agent.py .

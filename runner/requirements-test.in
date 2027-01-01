@@ -1,0 +1,2 @@
+# Linux 和 Windows 的 Runner 測試共用。
+pytest==9.0.3

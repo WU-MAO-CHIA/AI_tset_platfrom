@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # AutoTest 後端：FastAPI + Robot Framework（Browser library）+ Playwright
-FROM node:22-bookworm-slim AS node
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -22,7 +22,8 @@ COPY requirements.txt .
 # 兩套 Playwright 各自需要對應版本的 chromium：
 #   - Python Playwright（頁面探索）：playwright install，--with-deps 一併安裝系統相依套件
 #   - Node Playwright（Browser library 執行 RF 腳本）：rfbrowser init
-RUN pip install -r requirements.txt \
+RUN python -m pip install --require-hashes --only-binary=:all: -r requirements.txt \
+ && python -m pip check \
  && python -m playwright install --with-deps chromium \
  && rfbrowser init chromium \
  && rm -rf /root/.npm /root/.cache /var/lib/apt/lists/*

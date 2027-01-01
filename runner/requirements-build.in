@@ -1,0 +1,2 @@
+# Linux 映像建置期間安裝 Chromium 系統依賴。
+playwright==1.49.1

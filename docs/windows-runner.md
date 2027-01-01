@@ -33,7 +33,8 @@ mkdir C:\autotest-runner
 cd C:\autotest-runner
 # 從專案複製 runner\agent.py、runner\requirements-windows.txt、runner\examples\ 到這個資料夾
 py -3.13 -m venv .venv
-.\.venv\Scripts\pip install -r requirements-windows.txt
+.\.venv\Scripts\python -m pip install --require-hashes --only-binary=:all: -r requirements-windows.txt
+.\.venv\Scripts\python -m pip check
 ```
 
 先在本機確認 FlaUI 能操作桌面（會開啟記事本再關閉）：
@@ -157,5 +158,4 @@ Login Button Works
 
 ## 更新 runner
 
-覆蓋 `agent.py` 與 `requirements-windows.txt` 後執行 `.\.venv\Scripts\pip install -r requirements-windows.txt`，
-再到工作排程器把「AutoTest Runner」結束並重新執行（或重新開機）。
+先等目前工作結束，在工作排程器停止「AutoTest Runner」。備份舊版後，更新 `agent.py` 與 `requirements-windows.txt`，依第 2 節以全新的虛擬環境安裝並驗證，確認記事本測試通過後再啟動排程。

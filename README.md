@@ -166,9 +166,17 @@ python -m venv .venv
 ### 3. 安裝相依套件
 
 ```powershell
-pip install -r requirements.txt
-pip install -r requirements-dev.txt   # 執行測試（pytest）必需
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
+python -m pip check
 ```
+
+只需執行後端時，可省略 `-r requirements-dev.txt`。請在新的虛擬環境安裝，pip 不會重新驗證已安裝的套件。
+
+#### 維護相依版本與映像
+
+- 變更 Python 直接依賴時，編輯 `backend/` 或 `runner/` 的 `requirements*.in`，在專案根目錄執行 `python scripts/lock_requirements.py`（產生器使用 uv 0.13.9）。檢查並一起提交輸入檔與產出的 `.txt`。預設保留相容的鎖定版本，加入 `--upgrade` 可一併更新間接依賴。
+- CI 與容器只接受雜湊相符的 wheel。缺少目標平台的 wheel 時，請檢查 Python 版本與處理器架構，選用支援該平台的套件版本後重新產生鎖檔。Runner 的測試與映像建置工具分別由 `requirements-test.in` 和 `requirements-build.in` 管理。
+- 三份 Dockerfile 和 Compose 的 PostgreSQL 固定使用多架構映像摘要。更新安全修補時，執行 `docker buildx imagetools inspect <映像名稱:標籤>`，確認包含 `linux/amd64` 與 `linux/arm64` 後，使用最上層的 `Digest` 同步更新所有引用位置，包含 Dockerfile 首行的建置工具。執行 `docker compose config --quiet` 和 `docker compose build` 驗證。僅重新建置不會自動採用新版摘要。
 
 ### 4. 設定環境變數
 
