@@ -5,19 +5,15 @@ import os
 from pathlib import Path
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from src.core.config import get_settings
 from src.core.secret_box import encrypt_secret
 from src.execution.events import fetch_events_after
-from src.execution.worker import run_execution
-from src.main import app
 from src.models.case_result import CaseResult
 from src.models.checklist_item import ChecklistItem
 from src.models.execution_record import ExecutionRecord
 from src.models.runner_environment import BUILTIN_ENVIRONMENT_ID, RunnerEnvironment
-from src.models.robot_script import RobotScript
 from src.models.test_case import TestCase
 from src.models.test_checklist import TestChecklist
 from src.services.execution_service import ExecutionService
@@ -137,53 +133,3 @@ async def test_disabled_environment_marks_cases_as_error(isolated_app, runners):
     assert "已停用" in rows[1].failure_message
     assert runners["other_calls"] == []
     assert (record.status, record.failed_count, record.total_count) == ("failed", 1, 3)
-
-
-@pytest.mark.parametrize("erp_fails", [False, True])
-async def test_ordered_workflow_passes_output_from_web_to_windows_runner(
-    isolated_app, runners, admin_headers, monkeypatch, erp_fails,
-):
-    env_id, case_ids, original_id = await _setup(isolated_app, runners["other_url"])
-    scripts = [
-        "*** Settings ***\nLibrary    ${CURDIR}/../libs/WorkflowOutputLibrary.py\n"
-        "*** Test Cases ***\nWeb\n    Set Workflow Output    ORDER_ID    SO-098\n",
-        "*** Test Cases ***\nERP\n    Should Be Equal    ${ORDER_ID}    SO-098\n" + ("    Fail    Rejected\n" if erp_fails else ""),
-        "*** Test Cases ***\nReview\n    Should Be Equal    ${ORDER_ID}    SO-098\n",
-    ]
-    async with isolated_app() as session:
-        environment = await session.get(RunnerEnvironment, env_id)
-        environment.kind = "windows"
-        original = await session.get(ExecutionRecord, original_id)
-        checklist_id = original.checklist_id
-        for position, (case_id, code) in enumerate(zip(case_ids, scripts)):
-            session.add(ChecklistItem(checklist_id=checklist_id, test_case_id=case_id, position=position))
-            session.add(RobotScript(test_case_id=case_id, rf_code=code))
-        await session.commit()
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        path = f"/api/v1/checklists/{checklist_id}"
-        settings = {"enabled": True, "outputs": {case_ids[0]: ["ORDER_ID"]}}
-        configured = await client.put(f"{path}/workflow", json=settings, headers=admin_headers)
-        assert configured.json() == settings
-        queued = await client.post(f"{path}/execute", json={"parallel_mode": True, "max_workers": 4}, headers=admin_headers)
-        assert queued.status_code == 202, queued.text
-        execution_id = queued.json()["execution_id"]
-        disabled = await client.put(f"{path}/workflow", json={"enabled": False}, headers=admin_headers)
-        assert disabled.status_code == 200
-
-    async with isolated_app() as session:
-        run = await session.get(ExecutionRecord, execution_id)
-        assert (run.parallel_mode, run.max_workers) == (False, 1)
-        assert run.params["workflow_outputs"] == settings["outputs"]
-
-    monkeypatch.setattr(ExecutionService, "_execute_all_cases_bg", staticmethod(REAL_EXECUTE_ALL))
-    await run_execution(run)
-    rows, record = await _results(isolated_app, execution_id)
-    assert [row.runner_environment_id for row in rows] == [BUILTIN_ENVIRONMENT_ID, env_id, BUILTIN_ENVIRONMENT_ID]
-    assert [row.status for row in rows] == (["passed", "failed", "skipped"] if erp_fails else ["passed"] * 3)
-    assert record.status == ("failed" if erp_fails else "completed")
-    assert len(runners["other_calls"]) == 1
-    assert len(runners["builtin_calls"]) == (1 if erp_fails else 2)
-    report = Path(get_settings().execution_reports_dir) / execution_id / "R-001"
-    assert (report / "report.html").is_file()
-    assert not (report / "workflow_outputs.json").exists()

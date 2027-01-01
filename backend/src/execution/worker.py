@@ -145,7 +145,6 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
             release_environment=release_environment,
         )
     else:
-        workflow = {"workflow_outputs": params["workflow_outputs"]} if "workflow_outputs" in params else {}
         await ExecutionService._execute_all_cases_bg(
             record.id,
             list(params.get("case_ids") or []),
@@ -153,7 +152,6 @@ async def run_execution(record: ExecutionRecord, release_environment: Optional[C
             params.get("environment_overrides") or {},
             case_environments=routes,
             release_environment=release_environment,
-            **workflow,
         )
 
 

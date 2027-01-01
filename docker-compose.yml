@@ -7,7 +7,7 @@
 #   開啟：http://localhost:8080（以環境變數 FRONTEND_PORT 變更）
 #
 # 後端不對外開放 port，只能經由 frontend 的 nginx（/api）存取。
-# 測試腳本在 runner 容器執行：那裡沒有後端的金鑰與資料庫（見 docs/deploy-oracle.md）。
+# 測試腳本在 runner 容器執行，該容器沒有後端的金鑰與資料庫。
 
 name: autotest
 

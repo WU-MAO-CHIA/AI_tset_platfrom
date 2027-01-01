@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import axios from 'axios'
-import { cancelSessionExpiry, scheduleSessionExpiry } from '../services/session'
+import apiClient from '../services/apiClient'
+import { clearSession, scheduleSessionExpiry } from '../services/session'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(null)
@@ -26,17 +27,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout() {
     try {
-      await axios.post('/api/v1/auth/logout', {}, { withCredentials: true })
+      // 使用與其他 API 相同的最新 Bearer 權杖，也一併送出登入 Cookie。
+      await apiClient.post('/auth/logout', {})
     } catch {
       // 後端清 cookie 失敗仍繼續清前端狀態，避免卡登出
     }
-    cancelSessionExpiry()
+    clearSession()
     token.value = null
     role.value = null
     username.value = null
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('user_role')
-    localStorage.removeItem('username')
     window.location.href = '/login'
   }
 

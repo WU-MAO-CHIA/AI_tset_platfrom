@@ -212,13 +212,13 @@ async def _cleanup_execution_artifacts() -> None:
 def _check_startup_settings(settings: Settings) -> None:
     import os
 
+    settings.validate_deployment()
     os.makedirs(settings.execution_reports_dir, exist_ok=True)
-    # 啟動期弱配置檢查：prod 直接拒絕啟動，dev/test 僅警告（避免誤傷本地開發）。
     if settings.app_env == "prod":
-        if settings.is_default_secret():
-            raise RuntimeError("Refusing to start in prod with a default or example JWT_SECRET_KEY (generate one with: openssl rand -hex 32)")
-        if settings.is_default_admin_password():
-            raise RuntimeError("Refusing to start in prod with default ADMIN_PASSWORD")
+        if settings.checklist_report_retention_days is None:
+            logger.warning("CHECKLIST_REPORT_RETENTION_DAYS is unset. Checklist reports are retained indefinitely.")
+        if settings.runner_encryption_key is None:
+            logger.warning("RUNNER_ENCRYPTION_KEY is unset. Plan Runner token migration before rotating JWT_SECRET_KEY.")
     else:
         if settings.is_default_secret():
             logger.warning("Using a default or example JWT_SECRET_KEY — set a strong value via .env for any shared deployment")
@@ -250,7 +250,6 @@ from src.api.auth import router as auth_router  # noqa: E402
 from src.api.admin import router as admin_router  # noqa: E402
 from src.api.cases import router as cases_router  # noqa: E402
 from src.api.ci import admin_router as ci_admin_router, router as ci_router  # noqa: E402
-from src.api.checklist_workflow import router as checklist_workflow_router  # noqa: E402
 from src.api.checklists import router as checklists_router  # noqa: E402
 from src.api.db_connections import router as db_connections_router  # noqa: E402
 from src.api.db_test_data import router as db_test_data_router  # noqa: E402
@@ -271,7 +270,6 @@ app.include_router(cases_router, prefix="/api/v1")
 app.include_router(ci_router, prefix="/api/v1")
 app.include_router(ci_admin_router, prefix="/api/v1")
 app.include_router(checklists_router, prefix="/api/v1")
-app.include_router(checklist_workflow_router, prefix="/api/v1")
 app.include_router(db_connections_router, prefix="/api/v1")
 app.include_router(db_test_data_router, prefix="/api/v1")
 app.include_router(executions_router, prefix="/api/v1")

@@ -157,6 +157,10 @@ async def test_trial_retention_purges_only_old_terminal_trials(isolated_app):
                 id="old-checklist", checklist_id=checklist.id, execution_type="checklist",
                 status="completed", created_at=old, finished_at=old,
             ),
+            ExecutionRecord(
+                id="at-cutoff", checklist_id=checklist.id, execution_type="checklist",
+                status="completed", created_at=old, finished_at=cutoff,
+            ),
         ])
         await session.flush()
         session.add(CaseResult(
@@ -172,7 +176,7 @@ async def test_trial_retention_purges_only_old_terminal_trials(isolated_app):
     settings = get_settings()
     roots = (Path(settings.execution_reports_dir), Path(settings.media_root) / "results")
     for root in roots:
-        for execution_id in ("old-trial", "old-active", "old-checklist"):
+        for execution_id in ("old-trial", "old-active", "old-checklist", "at-cutoff"):
             path = root / execution_id
             path.mkdir(parents=True)
             (path / "artifact.txt").write_text("test", encoding="utf-8")
@@ -182,6 +186,7 @@ async def test_trial_retention_purges_only_old_terminal_trials(isolated_app):
 
     assert await _statuses(isolated_app) == {
         "old-trial": "deleted", "old-active": "running", "old-checklist": "completed",
+        "at-cutoff": "completed",
     }
     async with isolated_app() as session:
         assert await session.get(CaseResult, "expired-case") is None
@@ -199,4 +204,5 @@ async def test_trial_retention_purges_only_old_terminal_trials(isolated_app):
         assert await session.get(ExecutionMedia, "checklist-media") is None
     for root in roots:
         assert not (root / "old-checklist").exists()
+        assert (root / "at-cutoff").is_dir()
         assert (root / "old-active").is_dir()

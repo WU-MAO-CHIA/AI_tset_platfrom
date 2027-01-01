@@ -85,7 +85,7 @@
       <section ref="reportSection" tabindex="-1">
         <div class="section-heading">
           <h2>RF 測試報告</h2>
-          <select v-if="canSelect" v-model="selectedReportCase" aria-label="選擇報告案例" @change="checkReportAvailable">
+          <select v-if="canSelect" v-model="selectedReportCase" aria-label="選擇報告案例" @change="checkReportAvailable()">
             <option v-for="cr in caseResults" :key="cr.id" :value="cr.case_number">
               {{ cr.case_number }} — {{ cr.case_name }}
             </option>
@@ -94,9 +94,9 @@
         <p v-if="checking" class="muted" role="status">正在載入 RF 測試報告…</p>
         <template v-else-if="isFinished(execution.status)">
           <iframe
-            v-if="reportAvailable"
-            :key="`report-${reportPath}`"
-            :src="`/api/v1/executions/${executionId}/rf-report/${reportPath}`"
+            v-if="reportHtml"
+            :srcdoc="reportHtml"
+            referrerpolicy="no-referrer"
             class="rf-iframe"
             title="RF 測試報告"
             sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
@@ -116,7 +116,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getExecution, getExecutionResults, exportReport, getRfReportStatus, isTerminalEvent, streamExecution, type ExecutionRecord, type CaseResultItem } from '../services/executionApi'
+import { getExecution, getExecutionResults, exportReport, getRfReportHtml, getRfReportStatus, isTerminalEvent, streamExecution, type ExecutionRecord, type CaseResultItem } from '../services/executionApi'
 import { useExecutionStore } from '../stores/executionStore'
 import { triggerLabel } from '../utils/scheduleFormat'
 import AppIcon from '../components/AppIcon.vue'
@@ -132,8 +132,7 @@ const streamMessage = ref<string | null>(null)
 const execution = ref<ExecutionRecord | null>(null)
 const caseResults = ref<CaseResultItem[]>([])
 const selectedReportCase = ref<string>('')
-const reportAvailable = ref(false)
-const reportPath = ref<string>('report.html')
+const reportHtml = ref('')
 const missingReason = ref('')
 const checking = ref(false)
 const exporting = ref(false)
@@ -173,8 +172,7 @@ function showSnapshot(data: unknown): boolean {
   loading.value = false
   const path = record.first_report_path
   if (path && (path === rfReportPrefix.value + 'report.html' || (record.parallel_mode && path === 'report.html'))) {
-    reportPath.value = path
-    reportAvailable.value = true
+    void checkReportAvailable(path)
   } else {
     void checkReportAvailable()
   }
@@ -245,27 +243,28 @@ function showReport(caseNumber: string) {
   reportSection.value?.scrollIntoView?.()
 }
 
-async function checkReportAvailable() {
+async function checkReportAvailable(confirmedPath?: string) {
   const request = ++reportRequest
   checking.value = true
-  reportAvailable.value = false
+  reportHtml.value = ''
   missingReason.value = ''
   const primary = `${rfReportPrefix.value}report.html`
-  const paths = execution.value?.parallel_mode && primary !== 'report.html' ? [primary, 'report.html'] : [primary]
+  const paths = confirmedPath ? [confirmedPath]
+    : execution.value?.parallel_mode && primary !== 'report.html' ? [primary, 'report.html'] : [primary]
   try {
     for (const path of paths) {
-      const res = await getRfReportStatus(executionId.value, path)
+      const available = confirmedPath || (await getRfReportStatus(executionId.value, path)).available
       if (request !== reportRequest) return
-      if (res.available) {
-        reportPath.value = path
-        reportAvailable.value = true
+      if (available) {
+        const html = await getRfReportHtml(executionId.value, path)
+        if (request === reportRequest) reportHtml.value = html
         return
       }
     }
     const selected = caseResults.value.find(cr => cr.case_number === selectedReportCase.value)
     missingReason.value = selected?.failure_message || '報告尚未生成'
   } catch {
-    if (request === reportRequest) missingReason.value = '無法確認報告狀態，請稍後重試'
+    if (request === reportRequest) missingReason.value = '無法載入報告，請稍後重試'
   } finally {
     if (request === reportRequest) checking.value = false
   }
@@ -303,7 +302,7 @@ watch(executionId, (id, _, onCleanup) => {
   execution.value = null
   caseResults.value = []
   selectedReportCase.value = ''
-  reportAvailable.value = false
+  reportHtml.value = ''
   streamMessage.value = null
   fetchError.value = null
   // 完成事件已附帶這次執行的結果，首次繪製直接顯示，再獨立載入報告。

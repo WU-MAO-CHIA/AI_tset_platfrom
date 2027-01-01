@@ -12,7 +12,9 @@ DEFAULT_ADMIN_PASSWORD = "admin"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True,
+    )
 
     app_env: str = "dev"  # dev | prod (prod 啟用嚴格啟動檢查)
 
@@ -50,12 +52,23 @@ class Settings(BaseSettings):
     execution_runner: str = "local"
     runner_url: str = "http://runner:9000"
     runner_token: str = ""
+    # 沿用舊資料庫時可維持未設定，讓既有權杖仍能以 JWT 金鑰解密。
+    runner_encryption_key: SecretStr | None = None
 
     jwt_secret_key: str = "dev-secret-key-change-in-production"
     # 閒置逾時（分鐘）：每次通過驗證的請求都會換發新 token，閒置超過此時間才需重新登入
     jwt_expire_minutes: int = 10
     admin_username: str = "admin"
     admin_password: str = "admin"
+
+    @field_validator("runner_encryption_key")
+    @classmethod
+    def _validate_runner_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            key = value.get_secret_value()
+            if len(key.strip()) < 32 or key.strip() in KNOWN_PLACEHOLDER_SECRETS:
+                raise ValueError("RUNNER_ENCRYPTION_KEY must be a private key of at least 32 characters")
+        return value
 
     @field_validator("jwt_secret_key")
     @classmethod
@@ -123,10 +136,21 @@ class Settings(BaseSettings):
         return v
 
     def is_default_secret(self) -> bool:
-        return self.jwt_secret_key in KNOWN_PLACEHOLDER_SECRETS
+        return self.jwt_secret_key.strip() in KNOWN_PLACEHOLDER_SECRETS
 
     def is_default_admin_password(self) -> bool:
-        return self.admin_password == DEFAULT_ADMIN_PASSWORD
+        return self.admin_password.strip() == DEFAULT_ADMIN_PASSWORD
+
+    def validate_deployment(self) -> None:
+        """容器、管理員初始化及 API 共用的啟動檢查，錯誤訊息不包含設定值。"""
+        if self.app_env != "prod":
+            return
+        if self.is_default_secret() or len(self.jwt_secret_key.strip()) < 32:
+            raise RuntimeError("Set a private JWT_SECRET_KEY of at least 32 characters in prod")
+        if self.is_default_admin_password() or len(self.admin_password.strip()) < 8 or len(self.admin_password.encode()) > 72:
+            raise RuntimeError("ADMIN_PASSWORD in prod requires at least 8 characters and at most 72 UTF-8 bytes")
+        if self.runner_encryption_key and self.runner_encryption_key.get_secret_value() == self.jwt_secret_key:
+            raise RuntimeError("RUNNER_ENCRYPTION_KEY must differ from JWT_SECRET_KEY in prod")
 
 
 @lru_cache

@@ -53,7 +53,9 @@ Copy-Item backend\.env.example backend\.env   # 已經有 .env 就略過
 | 欄位 | 說明 |
 |------|------|
 | `JWT_SECRET_KEY` | 至少 32 字元的固定隨機字串；一旦更換，已登入的使用者都必須重新登入 |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 初始管理員帳號，容器第一次啟動時自動建立 |
+| `RUNNER_ENCRYPTION_KEY` | 建議獨立產生至少 32 字元的隨機金鑰。既有安裝請先閱讀[金鑰輪替說明](docs/backup.md) |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 初始化用。prod 密碼至少 8 字元且最多 72 個 UTF-8 位元組。既有帳號請在後台修改密碼 |
+| `CHECKLIST_REPORT_RETENTION_DAYS` | 選用正整數。未設定時保留報告。設定後每日 UTC 午夜清理過期的已結束清單報告與結果媒體，保留摘要與案例結果 |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | 至少填一組，AI 功能才能使用 |
 | `APP_ENV` | `dev` 或 `prod`；`prod` 會拒絕以預設的 `JWT_SECRET_KEY`、`ADMIN_PASSWORD` 啟動 |
 | `OLLAMA_BASE_URL` | （選用）使用主機上的 Ollama 時填 `http://host.docker.internal:11434` |
@@ -116,6 +118,8 @@ $env:FRONTEND_PORT = "9090"; docker compose up -d
 - `backend-data`：附件、執行報告
 - `robot-scripts`：產生的 .robot 腳本
 
+備份 PostgreSQL、附件、報告和腳本的步驟，請見 [Docker Compose 備份與還原](docs/backup.md)。
+
 容器的資料與本機開發的 `backend/data/` 是分開的，第一次啟動會是全新的資料庫。
 
 從舊版 Compose 升級時，原 SQLite 檔案留在 `backend-data`。既有紀錄需要另外匯入 PostgreSQL。初始化後若要更換 `POSTGRES_PASSWORD`，先變更 PostgreSQL 帳號密碼，再更新根目錄的 `.env` 並重建後端容器。
@@ -125,12 +129,7 @@ $env:FRONTEND_PORT = "9090"; docker compose up -d
 - **使用 `APP_ENV=prod` 時**：登入 cookie 會帶 `Secure`。若用 `http://` 從 localhost 以外的位址連線，測試執行的即時進度無法顯示，需改用 HTTPS。
 - **容器內的 `localhost` 指的是容器本身**，不是你的電腦；要連主機上的服務請用 `host.docker.internal`。
 - **後端只能執行一個實例**：執行 worker、排程器與頁面探索工作階段由後端程序管理。
-
-### 部署到雲端主機
-
-免費部署到 Oracle Cloud Always Free 的 ARM VM（含 HTTPS 與備份），見 [docs/deploy-oracle.md](docs/deploy-oracle.md)。
-
-要測只能在 Windows 執行的桌面程式，另外準備一台 Windows 電腦當 runner，見 [docs/windows-runner.md](docs/windows-runner.md)。
+- **Windows 桌面測試**需要另外準備一台 Windows 電腦當 runner，見 [Windows runner 設定](docs/windows-runner.md)。
 
 ### 常見問題
 
@@ -379,8 +378,8 @@ alembic revision --autogenerate -m "說明"
 │   └── package.json
 │
 ├── runner/                # runner：接收後端派送的測試並執行（agent.py，Linux 容器與 Windows 主機共用）
-├── docs/                  # 部署文件（deploy-oracle.md、windows-runner.md）
-├── docker-compose.yml     # frontend / backend / runner 三個服務
+├── docs/                  # 備份與還原、Windows runner 設定
+├── docker-compose.yml     # frontend / backend / postgres / runner 四個服務
 └── specs/                 # Spec Kit 規格文件（001 平台、002 RF 上傳、003 執行佇列、004 排程執行）
 ```
 

@@ -22,7 +22,7 @@
     "vue-router": "^4.4.5"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.48.1",
     "@types/node": "^22.20.8",
     "@typescript-eslint/eslint-plugin": "^8.11.0",
@@ -30,12 +30,13 @@
     "@vitejs/plugin-vue": "^5.1.4",
     "@vitest/ui": "^4.1.9",
     "@vue/test-utils": "^2.4.6",
-    "eslint": "^9.13.0",
-    "eslint-plugin-vue": "^9.29.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.14.0",
     "jsdom": "^27.4.0",
     "typescript": "^5.6.3",
     "vite": "^6.4.6",
     "vitest": "^4.1.9",
+    "vue-eslint-parser": "^10.5.1",
     "vue-tsc": "^3.4.5"
   },
   "overrides": {

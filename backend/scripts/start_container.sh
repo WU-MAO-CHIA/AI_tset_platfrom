@@ -21,6 +21,7 @@ PY
     unset POSTGRES_PASSWORD
 fi
 
+python -c 'from src.core.config import get_settings; get_settings().validate_deployment()'
 chmod 0700 data
 alembic upgrade head
 python -m scripts.seed_admin

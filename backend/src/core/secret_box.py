@@ -1,7 +1,6 @@
 """加密存在 DB 的機密（例如執行環境的 runner token）。
 
-金鑰由 JWT_SECRET_KEY 以 HKDF 衍生，不另外多一個要保管的設定；更換 JWT_SECRET_KEY 後
-舊的密文無法解開，需要重新輸入。
+優先使用 RUNNER_ENCRYPTION_KEY。未設定時沿用 JWT_SECRET_KEY 與原本的衍生方式。
 """
 import base64
 
@@ -13,12 +12,15 @@ from src.core.config import get_settings
 
 
 class SecretDecryptError(ValueError):
-    """密文無法解開（多半是 JWT_SECRET_KEY 已更換）。"""
+    """無法以目前的金鑰解開密文。"""
 
 
 def _fernet() -> Fernet:
+    settings = get_settings()
+    secret = settings.runner_encryption_key
+    material = secret.get_secret_value() if secret is not None else settings.jwt_secret_key
     key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"autotest-secret-box").derive(
-        get_settings().jwt_secret_key.encode("utf-8")
+        material.encode("utf-8")
     )
     return Fernet(base64.urlsafe_b64encode(key))
 

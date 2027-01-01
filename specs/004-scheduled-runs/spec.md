@@ -11,8 +11,8 @@
 `ExecutionWorker` 依序領取執行。排程只要在時間到時「代替使用者觸發一次」，排入同一個佇列即可，
 不需要另外的執行管道，也不需要額外服務（cron、Redis、Celery 等）。
 
-部署環境是一台 Oracle A1 VM、docker compose、單一 uvicorn 行程，因此排程器同樣是後端行程內的一個
-asyncio task，排程定義與下次執行時間存在 DB，重啟後可接續。
+後端以單一 uvicorn 行程執行，排程器是同一行程內的 asyncio task。
+排程定義與下次執行時間存放在資料庫，重啟後可接續。
 
 ## User Scenarios & Testing *(mandatory)*
 

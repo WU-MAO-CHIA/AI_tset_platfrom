@@ -3,7 +3,7 @@
 後端把一次執行的工作目錄（.robot 腳本 + libs/）打包成 zip POST 到 /run，runner 解開後
 以低權限使用者執行，再把整個工作目錄（output.xml、log.html、截圖…）打包回傳。
 
-隔離重點（見 docs/deploy-oracle.md、docker-compose.yml）：
+隔離重點（見 docker-compose.yml）：
 - 容器裡沒有後端的金鑰與資料庫；唯一的秘密是 RUNNER_TOKEN（只能送工作給 runner 自己）。
 - agent 以 root 執行，robot 以 RUNNER_RUN_AS（預設 runner）執行：腳本讀不到 agent 的環境變數。
 - 指令由 runner 自己組，只接受 robot / pabot 兩種，不接受任意 argv。

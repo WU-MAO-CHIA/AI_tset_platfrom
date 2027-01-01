@@ -151,10 +151,6 @@
 
     <!-- 執行歷史區 -->
     <CiTokenPanel v-if="authStore.isAdmin" :key="checklist.id" :checklist-id="checklist.id" class="section" />
-    <details v-if="authStore.isEditor" class="section" @toggle="openWorkflow = ($event.target as HTMLDetailsElement).open">
-      <summary>跨 Runner 流程</summary>
-      <ChecklistWorkflowForm v-if="openWorkflow" :key="checklist.id" :checklist-id="checklist.id" :items="checklist.items" />
-    </details>
 
     <div class="section" data-testid="execution-history">
       <h2>執行歷史</h2>
@@ -226,7 +222,6 @@ import { useAuthStore } from '../stores/authStore'
 import { useChecklistOverviewStore } from '../stores/checklistOverviewStore'
 import ScheduleList from '../components/ScheduleList/index.vue'
 import CiTokenPanel from '../components/CiTokenPanel.vue'
-import ChecklistWorkflowForm from '../components/ChecklistWorkflowForm.vue'
 import RunnerEnvironmentSelect from '../components/RunnerEnvironmentSelect/index.vue'
 import { kindOf, listEnvironments, type EnvironmentKind, type RunnerEnvironment } from '../services/runnerEnvironmentApi'
 import AppIcon from '../components/AppIcon.vue'
@@ -235,7 +230,6 @@ import { confirmAction } from '../composables/useConfirm'
 import { triggerLabel } from '../utils/scheduleFormat'
 import { formatDateTime } from '../utils/format'
 
-const openWorkflow = ref(false)
 const exportingPackage = ref(false)
 
 async function exportPackage() {

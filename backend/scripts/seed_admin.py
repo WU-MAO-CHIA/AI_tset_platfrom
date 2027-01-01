@@ -9,6 +9,7 @@ from src.repositories.user_repo import UserRepository
 
 async def seed() -> None:
     settings = get_settings()
+    settings.validate_deployment()
     username = settings.admin_username
     password = settings.admin_password
 

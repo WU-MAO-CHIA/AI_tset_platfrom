@@ -77,8 +77,6 @@ class RobotPackage:
             return None
         try:
             source = safe_join(self._roots[root], *parts)
-            if root == "libs" and parts == ["WorkflowOutputLibrary.py"] and not source.is_file():
-                source = Path(__file__).resolve().parents[2] / "libs" / parts[0]
             if not source.is_file():
                 return None
             with source.open("rb") as file:
@@ -154,6 +152,6 @@ _README = """# Robot Framework 測試包
 5. 在本目錄執行 python -m robot --variablefile variables/001.json robot_scripts/001-CASE-001.robot，
    並使用 manifest.json 中的實際檔名。
 
-外部依賴、執行時使用的變數及跨 Runner 階段由執行者提供或編排。
+外部依賴與執行時使用的變數由執行者提供。
 腳本和共用資源以原始內容匯出，交付前請檢查其中硬編碼的資料。
 """

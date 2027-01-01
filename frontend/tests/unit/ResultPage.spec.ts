@@ -10,6 +10,7 @@ vi.mock('../../src/services/executionApi', () => ({
   getExecutionResults: vi.fn(),
   exportReport: vi.fn(),
   getRfReportStatus: vi.fn(),
+  getRfReportHtml: vi.fn(),
   streamExecution: vi.fn(),
   isTerminalEvent: (data: any) =>
     ['execution_completed', 'execution_error', 'execution_interrupted', 'execution_cancelled'].includes(data?.event),
@@ -36,6 +37,7 @@ const ITEMS = [
 describe('ResultPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(executionApiModule.getRfReportHtml).mockResolvedValue('<h1>Robot Report</h1>')
     setActivePinia(createPinia())
   })
 
@@ -57,7 +59,7 @@ describe('ResultPage', () => {
   it.each([
     ['MMA-001/report.html', false],
     ['report.html', true],
-  ] as const)('uses the confirmed first report %s without another round trip', (path, parallel) => {
+  ] as const)('fetches confirmed report %s without a separate status check', async (path, parallel) => {
     const store = useExecutionStore()
     store.startExecution(EXECUTION.id)
     store.handleSSEEvent({
@@ -66,7 +68,9 @@ describe('ResultPage', () => {
       items: ITEMS,
     })
     const wrapper = mount(ResultPage)
-    expect(wrapper.get('iframe').attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/' + path)
+    await flushPromises()
+    expect(executionApiModule.getRfReportHtml).toHaveBeenCalledWith('exec-1', path)
+    expect(wrapper.get('iframe').attributes('srcdoc')).toContain('Robot Report')
     expect(executionApiModule.getRfReportStatus).not.toHaveBeenCalled()
   })
 
@@ -166,7 +170,8 @@ describe('ResultPage', () => {
 
     const iframe = wrapper.find('iframe.rf-iframe')
     expect(iframe.exists()).toBe(true)
-    expect(iframe.attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/report.html')
+    expect(iframe.attributes('src')).toBeUndefined()
+    expect(iframe.attributes('srcdoc')).toContain('Robot Report')
     expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-popups allow-popups-to-escape-sandbox')
     expect(wrapper.find('[data-testid="rf-report-missing"]').exists()).toBe(false)
   })
@@ -192,7 +197,19 @@ describe('ResultPage', () => {
     expect(executionApiModule.getRfReportStatus).toHaveBeenNthCalledWith(2, 'exec-1', 'report.html')
     const iframe = wrapper.find('iframe.rf-iframe')
     expect(iframe.exists()).toBe(true)
-    expect(iframe.attributes('src')).toBe('/api/v1/executions/exec-1/rf-report/report.html')
+    expect(executionApiModule.getRfReportHtml).toHaveBeenCalledWith('exec-1', 'report.html')
+    expect(iframe.attributes('srcdoc')).toContain('Robot Report')
+  })
+
+  it('keeps results visible when a confirmed report becomes unavailable', async () => {
+    mockTerminal()
+    vi.mocked(executionApiModule.getRfReportStatus).mockResolvedValue({ available: true })
+    vi.mocked(executionApiModule.getRfReportHtml).mockRejectedValueOnce(new Error('report expired'))
+    const wrapper = mount(ResultPage)
+    await flushPromises()
+    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.get('.case-results').text()).toContain('MMA-001')
+    expect(wrapper.get('[data-testid=rf-report-missing]').text()).toContain('無法載入報告')
   })
 
   it('treats a cancelled execution as finished and explains why', async () => {
