@@ -1,43 +1,43 @@
 # Docker Compose 備份與還原
 
-## 備份
+在專案根目錄使用 Python 3.11 以上版本與 Docker Compose v2。執行前先用 `docker compose ps` 確認專案名稱和服務，沿用部署時的 `COMPOSE_PROJECT_NAME`、`COMPOSE_FILE` 和環境設定。請將備份放在儲存庫與應用程式資料卷以外的私人目錄。
 
-資料庫在 `autotest_postgres-data`，附件和報告在 `autotest_backend-data`，腳本在 `autotest_robot-scripts`。以下腳本使用 `pg_dump` 備份資料庫，並另外打包附件、報告和腳本。
-
-將以下腳本存成 `~/backup.sh`，並依實際位置調整專案路徑。腳本會保留最近 14 天的備份，建議另存一份到其他主機。
+## 備份與驗證
 
 ```bash
-#!/bin/sh
-set -e
-umask 077
-cd ~/AI_tset_platfrom
-STAMP=$(date +%Y%m%d-%H%M)
-mkdir -p ~/backups
-dump=$(mktemp "$HOME/backups/.autotest-$STAMP.XXXXXX")
-trap 'rm -f "$dump"' EXIT
-docker compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$dump"
-mv "$dump" "$HOME/backups/autotest-$STAMP.dump"
-docker run --rm -v autotest_backend-data:/data:ro -v autotest_robot-scripts:/scripts:ro alpine \
-  tar czf - --exclude=autotest.db --exclude=autotest.db-wal --exclude=autotest.db-shm /data /scripts \
-  > "$HOME/backups/autotest-$STAMP.tar.gz"
-find ~/backups \( -name 'autotest-*.tar.gz' -o -name 'autotest-*.dump' \) -mtime +14 -delete
+snapshot=$(python3 scripts/backup.py backup "$HOME/backups") || exit 1
+python3 scripts/backup.py verify "$snapshot"
 ```
 
-```bash
-chmod +x ~/backup.sh
-crontab -e   # 加入：0 3 * * * "$HOME/backup.sh"
+每次備份建立一個 UTC 時間命名的私人目錄，內含 PostgreSQL 自訂格式傾印、附件與報告所在的 data 目錄、robot_scripts 及 SHA-256 校驗值。舊版 SQLite 檔案不在備份範圍內。備份程式先檢查校驗值、資料庫目錄清單與壓縮檔路徑，再一次將整個目錄改名。驗證通過後，仍應定期在隔離環境實際還原。
+
+資料庫和檔案分開讀取，兩者沒有共同的快照時間。需要一致性時，請在維護時段暫停排程和外部寫入，等待執行中的測試結束，並維持 backend 與 postgres 運作。備份可能含測試帳密和報告，請加密後異地保存。校驗值可偵測意外損毀，還原來源必須可信。
+
+在 Linux 使用 `crontab -e` 安排每日凌晨 3 點備份。下例適用於使用預設專案名稱與 .env 的部署。請依實際安裝路徑調整，並在備份儲存端設定保留 14 天及失敗通知。
+
+```cron
+0 3 * * * cd "$HOME/AI_tset_platfrom" && flock -n "$HOME/.autotest-backup.lock" python3 scripts/backup.py backup "$HOME/backups"
 ```
 
-## 還原
+## 還原到新專案
 
-已登記額外 Runner 時，先從獨立的機密管理服務取回備份當時的 `RUNNER_ENCRYPTION_KEY`。若當時未設定，請依下方的輪替方式處理。請勿將金鑰和資料庫備份放在一起。
-
-還原時先啟動 PostgreSQL，將 `.dump` 還原到空的資料庫，再將壓縮檔中的附件、報告與腳本放回各自的 volume，最後啟動後端。
+準備與備份版本相同的映像及獨立設定，從機密管理服務取回原本的 Runner 加密金鑰。請使用全新的專案名稱與未使用的前端連接埠。確認目標沒有共用既有的外部 volume、掛載路徑或資料庫。演練時先在目標 backend 的環境中關閉排程與外部通知，避免觸發真實工作。
 
 ```bash
+set -eu
+export COMPOSE_PROJECT_NAME=autotest-recovery
+export FRONTEND_PORT=127.0.0.1:8181
+docker compose build
 docker compose up -d --wait postgres
-docker compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < ~/backups/autotest-YYYYMMDD-HHMM.dump
+python3 scripts/backup.py restore "$snapshot"
+docker compose up -d --wait --no-build
 ```
+
+還原時只允許 PostgreSQL 運作。程式拒絕覆寫 public schema 中的既有資料表，以及附件和腳本卷中的既有檔案。檔案由後端應用程式使用者解壓，資料庫以單一交易還原。若中途失敗，檔案可能已寫入，請保留原始備份並改用新的空白目標重試。完成後請登入，確認案例、清單、附件、報告與 Runner 狀態。
+
+## CI 演練
+
+`python3 scripts/check_stack.py` 會建置三個應用映像，使用隨機名稱、臨時憑證與獨立資料卷啟動四個服務。它透過 nginx 登入並建立案例和清單，直接查詢 PostgreSQL 後備份，再重建空白資料卷並驗證還原結果。結束時清除這次演練的容器、資料卷和專案映像。
 
 ## 從 SQLite 版本升級
 
