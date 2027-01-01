@@ -1,28 +1,39 @@
 <template>
   <form class="db-data-form" @submit.prevent="save">
-    <h2>資料庫動態測資</h2>
+    <div class="form-heading">
+      <h2>資料庫動態測資</h2>
+      <button v-if="loaded && !editing" type="button" class="btn-secondary" @click="startEdit">編輯測資</button>
+    </div>
     <p v-if="loading" role="status">讀取資料來源…</p>
-    <fieldset v-else :disabled="working || !loaded">
-      <label>
+    <fieldset v-else-if="loaded" :disabled="working">
+      <label v-if="editing || saved">
         資料庫連線
-        <select v-model="source.connection_id" required>
+        <select v-model="source.connection_id" :disabled="!editing" required>
           <option value="" disabled>選擇資料庫連線</option>
           <option v-for="connection in connections" :key="connection.id" :value="connection.id">
             {{ connection.name }}
           </option>
         </select>
       </label>
-      <label>唯讀 SQL<textarea class="sql-input" spellcheck="false" v-model.trim="source.sql" rows="4" maxlength="20000" required /></label>
-      <label>執行筆數上限<input v-model.number="source.row_limit" type="number" min="1" max="30" required /></label>
-      <div v-for="(mapping, index) in mappings" :key="index" class="mapping">
-        <label>查詢欄位<input v-model.trim="mapping.column" required maxlength="128" /></label>
-        <label>RF 變數名稱<input v-model.trim="mapping.variable" required pattern="[A-Za-z_][A-Za-z0-9_]*" /></label>
-        <button v-if="mappings.length > 1" type="button" @click="mappings.splice(index, 1)">移除欄位</button>
-      </div>
-      <div class="actions">
+      <label>
+        {{ editing ? 'SQL 查詢（限單一讀取查詢）' : 'SQL 查詢（唯讀）' }}
+        <textarea v-model.trim="source.sql" class="sql-input" spellcheck="false"
+          :readonly="!editing" :required="editing" :rows="editing || saved ? 4 : 2"
+          :placeholder="editing ? 'SELECT …' : '尚未設定查詢'" maxlength="20000" />
+      </label>
+      <template v-if="editing || saved">
+        <label>執行筆數上限<input v-model.number="source.row_limit" :readonly="!editing" type="number" min="1" max="30" required /></label>
+        <div v-for="(mapping, index) in mappings" :key="index" class="mapping">
+          <label>查詢欄位<input v-model.trim="mapping.column" :readonly="!editing" required maxlength="128" /></label>
+          <label>RF 變數名稱<input v-model.trim="mapping.variable" :readonly="!editing" required pattern="[A-Za-z_][A-Za-z0-9_]*" /></label>
+          <button v-if="editing && mappings.length > 1" type="button" @click="mappings.splice(index, 1)">移除欄位</button>
+        </div>
+      </template>
+      <div v-if="editing" class="actions">
         <button class="btn-secondary" type="button" :disabled="mappings.length >= 25" @click="mappings.push(emptyMapping())">新增欄位</button>
         <button class="btn-primary" type="submit">儲存測資設定</button>
         <button class="btn-secondary" type="button" @click="validate($event)">驗證查詢</button>
+        <button class="btn-secondary" type="button" @click="cancelEdit">取消</button>
         <button class="btn-danger" v-if="saved" type="button" @click="clear">停用動態測資</button>
       </div>
     </fieldset>
@@ -52,7 +63,8 @@ const connections = ref<Array<{ id: string; name: string }>>([])
 const loading = ref(true)
 const loaded = ref(false)
 const working = ref(false)
-const saved = ref(false)
+const saved = ref<Source | null>(null)
+const editing = ref(false)
 const message = ref('')
 const error = ref('')
 
@@ -63,12 +75,7 @@ onMounted(async () => {
       apiClient.get<Source | null>(url),
     ])
     connections.value = dbs.data.items
-    if (config.data) {
-      const { column_variables, ...fields } = config.data
-      Object.assign(source, fields)
-      mappings.value = Object.entries(column_variables).map(([column, variable]) => ({ column, variable }))
-      saved.value = true
-    }
+    restore(config.data)
     loaded.value = true
   } catch {
     error.value = '無法載入動態測資設定'
@@ -76,6 +83,28 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+function restore(config: Source | null) {
+  saved.value = config
+  source.connection_id = config?.connection_id ?? ''
+  source.sql = config?.sql ?? ''
+  source.row_limit = config?.row_limit ?? 10
+  mappings.value = config
+    ? Object.entries(config.column_variables).map(([column, variable]) => ({ column, variable }))
+    : [emptyMapping()]
+  editing.value = false
+}
+
+function startEdit() {
+  message.value = ''
+  editing.value = true
+}
+
+function cancelEdit() {
+  message.value = ''
+  error.value = ''
+  restore(saved.value)
+}
 
 function payload(): Source {
   const columnVariables = Object.fromEntries(mappings.value.map(({ column, variable }) => [column, variable]))
@@ -86,6 +115,7 @@ function payload(): Source {
 }
 
 async function run(action: () => Promise<string>) {
+  if (!editing.value || working.value) return
   message.value = ''
   error.value = ''
   working.value = true
@@ -101,8 +131,8 @@ async function run(action: () => Promise<string>) {
 
 async function save() {
   await run(async () => {
-    await apiClient.put(url, payload())
-    saved.value = true
+    const { data } = await apiClient.put<Source>(url, payload())
+    restore(data)
     return '已儲存動態測資設定'
   })
 }
@@ -120,15 +150,17 @@ async function clear() {
   if (!await confirmAction({ title: '停用此案例的資料庫動態測資？' })) return
   await run(async () => {
     await apiClient.delete(url)
-    saved.value = false
-    Object.assign(source, { connection_id: '', sql: '', row_limit: 10 })
-    mappings.value = [emptyMapping()]
+    restore(null)
     return '已停用動態測資'
   })
 }
 </script>
 
 <style scoped>
+.form-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.form-heading h2 { margin: 0; }
+.db-data-form input:read-only, .db-data-form select:disabled { background: var(--surface); color: var(--ink); opacity: 1; }
+.db-data-form textarea:read-only { cursor: text; }
 .db-data-form fieldset { display: grid; gap: 16px; min-width: 0; }
 .db-data-form label { display: grid; gap: 6px; min-width: 0; }
 .db-data-form :is(input, textarea, select) { min-width: 0; max-width: 100%; }

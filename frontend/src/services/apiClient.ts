@@ -1,5 +1,5 @@
 import axios, { type AxiosError } from 'axios'
-import { RENEWED_TOKEN_HEADER, clearSession, storeRenewedToken } from './session'
+import { RENEWED_TOKEN_HEADER, clearSession, loginPath, storeRenewedToken } from './session'
 
 interface ApiErrorPayload {
   detail?: string | { message?: string } | { msg?: string }[]
@@ -35,7 +35,7 @@ apiClient.interceptors.response.use(
       if (!_redirectingToLogin) {
         _redirectingToLogin = true
         clearSession()
-        window.location.href = '/login'
+        window.location.href = loginPath(window.location.pathname)
         // reset flag after navigation (2s buffer)
         setTimeout(() => { _redirectingToLogin = false }, 2000)
       }

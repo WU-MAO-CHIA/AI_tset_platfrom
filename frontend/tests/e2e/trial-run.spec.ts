@@ -18,6 +18,7 @@ async function openCase(page: Page, { empty = false, fail = false } = {}) {
   const messages: ChatMessage[] = []
   const user = { username: 'e2e', role: 'editor' }
   await page.addInitScript(({ username, role }) => {
+    if (window !== window.top) return
     localStorage.setItem('access_token', 'test-session')
     localStorage.setItem('username', username)
     localStorage.setItem('user_role', role)
@@ -42,6 +43,17 @@ async function openCase(page: Page, { empty = false, fail = false } = {}) {
       case casePath + '/db-test-data': return json(null)
       case casePath + '/robot-script': return json({ rf_code: empty ? '' : script })
       case casePath + '/chat-history': return json({ messages })
+      case '/executions/run-1': return json({
+        id: 'run-1', status: fail ? 'failed' : 'completed', source_case_id: 'e2e-trial-run',
+        checklist_id: null, parallel_mode: false, total_count: 1, passed_count: fail ? 0 : 1, failed_count: fail ? 1 : 0,
+      })
+      case '/executions/run-1/results': return json({ total: 1, items: [{
+        id: 'result', case_number: 'E2E-001', case_name: '試跑案例', status: fail ? 'failed' : 'passed',
+        elapsed_ms: 1250, media: [],
+      }] })
+      case '/executions/run-1/rf-report-status': return json({ available: true })
+      case '/executions/run-1/rf-report/report.html':
+        return route.fulfill({ contentType: 'text/html', body: '<h1>RF Report run-1</h1>' })
       case casePath + '/chat': {
         const { message } = request.postDataJSON()
         const reply = '已產生測試腳本'
@@ -119,7 +131,15 @@ test('T259-5 試跑完成後顯示結果、時間與報告連結', async ({ page
   const result = page.locator('.trial-result')
   await expect(result).toContainText('通過')
   await expect(result).toContainText('1.25s')
-  await expect(result.getByRole('link')).toHaveAttribute('href', '/executions/run-1')
+  const reportLink = result.getByRole('link', { name: /查看完整測試報告/ })
+  await expect(reportLink).toHaveAttribute('href', '/results/run-1')
+  await page.getByLabel('測試需求').fill('尚未送出的編輯內容')
+  await reportLink.click()
+  await expect(page).toHaveURL(/\/results\/run-1$/)
+  await expect(page.frameLocator('iframe.rf-iframe').getByRole('heading')).toHaveText('RF Report run-1')
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(page.getByLabel('測試需求')).toHaveValue('尚未送出的編輯內容')
+  await expect(result).toContainText('通過')
 })
 
 test('T259-6 重新整理後能讀取試跑結果', async ({ page }) => {
@@ -137,6 +157,15 @@ test('T259-7 試跑失敗時顯示錯誤與 AI 建議', async ({ page }) => {
   await expect(page.locator('.trial-result')).toContainText('失敗')
   await expect(page.locator('.error-message')).toContainText('找不到按鈕')
   await expect(page.getByText(suggestion)).toBeVisible()
+  await page.reload()
+  await editSteps(page)
+  await page.getByRole('link', { name: /查看完整測試報告/ }).click()
+  await expect(page).toHaveURL(/\/results\/run-1$/)
+  await expect(page.getByTestId('case-results')).toContainText('E2E-001')
+  await expect(page.frameLocator('iframe.rf-iframe').getByRole('heading')).toHaveText('RF Report run-1')
+  await page.goBack()
+  await expect(page.locator('.trial-result')).toContainText('失敗')
+  await expect(page.locator('.rf-preview .view-lines')).toContainText('Smoke')
 })
 
 test('T259-8 從空白腳本對話、試跑到重新載入歷史', async ({ page }) => {

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { afterLoginPath, loginPath } from '../services/session'
 import ChecklistsPage from '../pages/ChecklistsPage.vue'
 import ExecutionPage from '../pages/ExecutionPage.vue'
 import ResultPage from '../pages/ResultPage.vue'
@@ -104,7 +105,7 @@ router.beforeEach((to) => {
   const userRole = localStorage.getItem('user_role')
 
   if (to.meta.requiresAuth !== false && !token) {
-    return '/login'
+    return loginPath(to.path)
   }
 
   if (to.meta.requiresAdmin && userRole !== 'admin') {
@@ -116,7 +117,7 @@ router.beforeEach((to) => {
   }
 
   if (to.path === '/login' && token) {
-    return '/'
+    return afterLoginPath(to.query.report)
   }
 })
 

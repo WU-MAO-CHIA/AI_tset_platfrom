@@ -68,10 +68,12 @@
 import AppIcon from '../components/AppIcon.vue'
 import { isAxiosError } from 'axios'
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { afterLoginPath } from '../services/session'
 import { useAuthStore } from '../stores/authStore'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 
 const form = ref({ username: '', password: '' })
@@ -86,7 +88,7 @@ async function handleLogin() {
   loading.value = true
   try {
     await authStore.login(form.value.username, form.value.password)
-    router.push('/')
+    await router.replace(afterLoginPath(route.query.report))
   } catch (error) {
     const status = isAxiosError(error) ? error.response?.status : undefined
     if (status === 429) errorMsg.value = '登入次數過多，請稍後再試'

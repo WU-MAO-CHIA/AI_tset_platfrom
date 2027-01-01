@@ -12,7 +12,6 @@ async function initApp() {
   const app = createApp(App)
   const pinia = createPinia()
   app.use(pinia)
-  app.use(router)
 
   const authStore = useAuthStore()
 
@@ -37,6 +36,8 @@ async function initApp() {
     }
   }
 
+  // 安裝 router 即會觸發首次導覽，等驗證完再執行路由守衛。
+  app.use(router)
   app.mount('#app')
 }
 

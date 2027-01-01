@@ -3,6 +3,16 @@
 
 export const RENEWED_TOKEN_HEADER = 'x-access-token'
 
+// 只保留執行 ID，登入後回到站內的結果頁。舊的 /executions 連結也能使用。
+export function loginPath(path: string) {
+  const match = /^\/(?:results|executions)\/([\w-]+)\/?$/.exec(path)
+  return match ? `/login?report=${match[1]}` : '/login'
+}
+
+export function afterLoginPath(report: unknown) {
+  return typeof report === 'string' && /^[\w-]+$/.test(report) ? `/results/${report}` : '/'
+}
+
 let expiryTimer: ReturnType<typeof setTimeout> | null = null
 
 function tokenExpiryMs(token: string): number | null {
@@ -24,7 +34,7 @@ export function clearSession() {
 function expireSession() {
   clearSession()
   if (window.location.pathname !== '/login') {
-    window.location.href = '/login'
+    window.location.href = loginPath(window.location.pathname)
   }
 }
 

@@ -54,7 +54,8 @@ async function loadEditor() {
 }
 
 function initEditor(monaco: typeof import('./monaco'), container: HTMLElement) {
-  const styles = getComputedStyle(container)
+  // 切到報告時 KeepAlive 會暫時移除容器，仍須從 :root 取得完整主題色。
+  const styles = getComputedStyle(document.documentElement)
   const color = (name: string) => styles.getPropertyValue('--editor-' + name).trim()
   monaco.editor.defineTheme('platform-dark', {
     base: 'vs-dark',

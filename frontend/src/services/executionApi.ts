@@ -64,9 +64,11 @@ export async function getExecutionResults(
 
 // 由已登入的主頁取回 HTML，避免隔離的 iframe 導覽時遺失 Cloud 入口 Cookie。
 // 僅供 sandboxed srcdoc 顯示，不可插入主頁 DOM。
-export async function getRfReportHtml(executionId: string, filename: string): Promise<string> {
+export async function getRfReportHtml(executionId: string, filename: string, fragment = ''): Promise<string> {
   const parts = filename.split('/')
-  if (parts.some(part => !part || part === '.' || part === '..') || parts[parts.length - 1] !== 'report.html') {
+  if (parts.some(part => !part || part === '.' || part === '..')
+    || !['report.html', 'log.html'].includes(parts[parts.length - 1])
+    || (fragment && !/^#[\w-]+$/.test(fragment))) {
     throw new Error('無效的報告路徑')
   }
   const path = parts.map(encodeURIComponent).join('/')
@@ -75,18 +77,25 @@ export async function getRfReportHtml(executionId: string, filename: string): Pr
   if (!/^text\/html(?:;|$)/i.test(String(res.headers['content-type'])) || !res.data.trim()) {
     throw new Error('無法讀取 RF 報告')
   }
-  // srcdoc 的相對路徑預設指向結果頁。保留原目錄供 log.html 與圖片使用，
-  // 報告內的頁籤則必須留在目前文件，不能重新導覽至受保護的網址。
+  // srcdoc 保留圖片等相對路徑。RF 也會在測試列上註冊 onclick，必須在捕獲階段接手。
   const base = new URL('.', new URL(apiClient.getUri({ url: endpoint }), location.origin))
   const navigation = `<base href="${base.href}" target="_blank">
     <script>
+      ${fragment ? `location.hash = '${fragment}'` : ''}
       document.addEventListener('click', function (event) {
-        const link = event.target.closest('a[href^="#"]')
-        if (link) {
+        const link = event.target.closest('a[href]') ||
+          event.target.closest('tr[onclick]')?.querySelector('a[href^="log.html#"]')
+        if (!link) return
+        const href = link.getAttribute('href')
+        if (href.startsWith('#')) {
           event.preventDefault()
-          location.hash = link.getAttribute('href')
+          location.hash = href
+        } else if (/^(?:\\.\\/)?(?:log|report)\\.html(?:#[\\w-]+)?$/.test(href)) {
+          event.preventDefault()
+          event.stopPropagation()
+          parent.postMessage({ type: 'rf-navigate', file: href.split('/').pop() }, ${JSON.stringify(location.origin)})
         }
-      })
+      }, true)
     </script>`
   return /<head\b[^>]*>/i.test(res.data)
     ? res.data.replace(/<head\b[^>]*>/i, head => head + navigation)

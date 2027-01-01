@@ -48,7 +48,15 @@
         </div>
       </component>
     </template>
-    <main class="app-main"><RouterView /></main>
+    <main class="app-main">
+      <RouterView v-slot="{ Component }">
+        <!-- 往返案例和結果時保留當前編輯器，離開這兩頁即釋放草稿。 -->
+        <KeepAlive v-if="route.name === 'CaseDetail' || route.name === 'Result'" include="CaseDetailPage" :max="1">
+          <component :is="Component" :key="route.path" />
+        </KeepAlive>
+        <component v-else :is="Component" />
+      </RouterView>
+    </main>
   </div>
 </template>
 

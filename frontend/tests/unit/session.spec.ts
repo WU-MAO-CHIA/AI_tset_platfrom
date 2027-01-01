@@ -1,5 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cancelSessionExpiry, scheduleSessionExpiry, storeRenewedToken } from '../../src/services/session'
+import { afterLoginPath, cancelSessionExpiry, loginPath, scheduleSessionExpiry, storeRenewedToken } from '../../src/services/session'
+
+describe('report navigation', () => {
+  it('keeps the execution ID through login for results and legacy links', () => {
+    expect(loginPath('/results/run-1')).toBe('/login?report=run-1')
+    expect(loginPath('/executions/run-1')).toBe('/login?report=run-1')
+    expect(afterLoginPath('run-1')).toBe('/results/run-1')
+    expect(loginPath('/cases')).toBe('/login')
+  })
+
+  it('ignores URLs, path segments and repeated parameters as report IDs', () => {
+    for (const value of ['//example.com', '../cases', ['one', 'two'], undefined]) {
+      expect(afterLoginPath(value)).toBe('/')
+    }
+  })
+})
 
 function tokenExpiringIn(seconds: number): string {
   const payload = { sub: 'admin', exp: Math.floor(Date.now() / 1000) + seconds }

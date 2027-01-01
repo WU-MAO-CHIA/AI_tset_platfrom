@@ -93,13 +93,12 @@
         </div>
         <p v-if="checking" class="muted" role="status">正在載入 RF 測試報告…</p>
         <template v-else-if="isFinished(execution.status)">
-          <iframe
+          <RfReportFrame
             v-if="reportHtml"
-            :srcdoc="reportHtml"
-            referrerpolicy="no-referrer"
-            class="rf-iframe"
-            title="RF 測試報告"
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            :key="reportPath"
+            :execution-id="executionId"
+            :report-path="reportPath"
+            :report-html="reportHtml"
           />
           <div v-else class="rf-report-placeholder" data-testid="rf-report-missing">
             尚無 RF 測試報告{{ missingReason ? `：${missingReason}` : '' }}
@@ -120,6 +119,7 @@ import { getExecution, getExecutionResults, exportReport, getRfReportHtml, getRf
 import { useExecutionStore } from '../stores/executionStore'
 import { triggerLabel } from '../utils/scheduleFormat'
 import AppIcon from '../components/AppIcon.vue'
+import RfReportFrame from '../components/RfReportFrame.vue'
 import StatusBadge from '../components/StatusBadge/index.vue'
 
 const route = useRoute()
@@ -133,6 +133,7 @@ const execution = ref<ExecutionRecord | null>(null)
 const caseResults = ref<CaseResultItem[]>([])
 const selectedReportCase = ref<string>('')
 const reportHtml = ref('')
+const reportPath = ref('')
 const missingReason = ref('')
 const checking = ref(false)
 const exporting = ref(false)
@@ -257,7 +258,10 @@ async function checkReportAvailable(confirmedPath?: string) {
       if (request !== reportRequest) return
       if (available) {
         const html = await getRfReportHtml(executionId.value, path)
-        if (request === reportRequest) reportHtml.value = html
+        if (request === reportRequest) {
+          reportPath.value = path
+          reportHtml.value = html
+        }
         return
       }
     }
@@ -345,7 +349,6 @@ input { width: 16px; height: 16px; }
 details { margin-top: 6px; font-size: 14px; font-weight: 400; }
 ul { padding-left: 20px; line-height: 2; }
 select { width: min(400px, 100%); }
-.rf-iframe { width: 100%; height: 80vh; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .rf-report-placeholder { padding: 24px; color: var(--ink-muted); background: var(--surface); border-radius: var(--radius); overflow-wrap: anywhere; }
 @media (min-width: 768px) {
   table { table-layout: fixed; }

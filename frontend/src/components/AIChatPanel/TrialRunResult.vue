@@ -11,9 +11,10 @@
     </div>
 
     <!-- RF Report Link -->
-    <a v-if="result.execution_id" class="report-link" :href="`/executions/${result.execution_id}`" target="_blank">
+    <RouterLink v-if="result.execution_id" class="report-link"
+      :to="{ name: 'Result', params: { id: result.execution_id } }">
       查看完整測試報告 →
-    </a>
+    </RouterLink>
 
     <!-- Error Message -->
     <div v-if="result.status !== 'passed' && result.error_message" class="error-message">
