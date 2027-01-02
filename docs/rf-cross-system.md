@@ -47,6 +47,32 @@ test -f "$RF_TEST_DB_FILE" && docker compose -f docker-compose.yml -f docker-com
 
 **匯出測試包** 包內附共用資源與套件清單。執行端需按包內 README 安裝依賴並自行設定測試檔路徑。平台不會自動附上測試資料庫或路徑，請另外檢查腳本中的硬編碼內容。
 
+## 在 Docker Runner 重現 TC-001
+
+[TC-001.robot](../backend/examples/TC-001.robot) 使用 [OrderDemo.py](../backend/examples/OrderDemo.py) 在 Runner 的 `127.0.0.1` 啟動兩個臨時服務，分別提供示範網頁和 API。兩者都回傳訂單 `0007` 的金額 `125`，測試結束時自動關閉。
+
+1. 依前節設定專用的唯讀 SQLite 掛載。可用下列 SQL 在新的空白測試檔建立範例資料。
+
+   ```sql
+   CREATE TABLE orders (id TEXT PRIMARY KEY, amount INTEGER NOT NULL);
+   INSERT INTO orders VALUES ('0007', 125);
+   ```
+
+2. 在 `docker-compose.rf-sqlite.yml` 的 `services.runner.volumes` 保留原有的資料庫掛載，再加入下列項目。確認 Runner 能讀取檔案後，依前節指令重建 Runner。
+
+   ```yaml
+   - type: bind
+     source: ./backend/examples/OrderDemo.py
+     target: /run/autotest/OrderDemo.py
+     read_only: true
+     bind:
+       create_host_path: false
+   ```
+
+3. 將 `TC-001.robot` 內容存為網頁案例的 RF 程式碼，加入測試清單並執行。腳本在金額斷言前寫入報告摘要、案例說明與 LOG，三處都能看到 `訂單 0007 · Web=125 · API=125 · SQL=125`。
+
+若要驗證失敗報告，可另建測試檔，將上述 INSERT 的金額改為 `999`，掛載到隔離的 Runner。此時報告與 LOG 應顯示 `Web=125 · API=125 · SQL=999`，失敗的 Keyword 為 `Check Cross System Value`。
+
 ## 用隔離資料驗收
 
 在 `backend/` 啟用已安裝測試依賴的虛擬環境。以下 Linux 範例使用已安裝的 Chromium，測試會自行建立暫時的 HTTP 服務和 SQLite 檔案，並執行匯出的測試包。
