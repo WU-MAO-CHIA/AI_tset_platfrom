@@ -26,6 +26,10 @@ python backend/scripts/run_ci_checklist.py CHECKLIST_ID --request-id PIPELINE_JO
 - `GET /api/v1/ci/executions/{execution_id}` 回傳終態與執行摘要。
 - `GET /api/v1/ci/executions/{execution_id}/junit.xml` 提供終態報告。
 
+## 強化 RF 跨系統測試能力
+
+由 RF 腳本負責交易識別、取值、比對及失敗判斷。平台提供混合腳本提示、共用 Keyword、執行環境及匯出支援。第一版由 Runner 管理員指定專用唯讀 SQLite 測試檔。以同一訂單的網頁金額、API 欄位和 SQL 結果驗收，涵蓋一致、不一致與缺值情境。詳見 [操作說明](../../docs/rf-cross-system.md)。
+
 ## 可攜式 Robot Framework 測試包
 
 在清單詳細頁選擇「下載 Robot 測試包」。ZIP 包含 Robot 腳本、本機可解析的資源、平台依賴與變數範本。`manifest.json` 記錄案例版本、檔名、執行平台及需另行提供的依賴。解壓縮後依內附 README 使用標準 `robot` CLI 驗收單一案例。平台儲存的測資值、外部資料庫連線和憑證由執行者另行提供。交付前請檢視腳本內原有的硬編碼資料。

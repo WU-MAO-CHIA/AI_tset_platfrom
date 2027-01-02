@@ -12,6 +12,7 @@ from robot.utils import normalize
 
 from src.models.execution_media import ExecutionMedia
 from src.services.report_service import ReportService
+from src.services.rf_resources import copy_libraries
 
 
 def _resolve_venv_python() -> str:
@@ -30,6 +31,7 @@ _PYTHON_EXE = _resolve_venv_python()
 
 
 _LOCAL_ROBOT_ENV = frozenset({
+    "AUTOTEST_RF_SQLITE_PATH",
     "PATH", "HOME", "LANG", "LC_ALL", "TZ", "DISPLAY", "WAYLAND_DISPLAY",
     "XAUTHORITY", "XDG_RUNTIME_DIR", "PLAYWRIGHT_BROWSERS_PATH",
     "PLAYWRIGHT_NODEJS_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
@@ -987,9 +989,7 @@ class ExecutionService:
                 with open(dest_file, "w", encoding="utf-8") as f:
                     f.write(rf_code)
                 tests.append(f"robot_scripts/{case_number}.robot")
-            libs_dir = os.path.join(os.path.dirname(os.path.abspath(settings.robot_scripts_dir)), "libs")
-            if os.path.isdir(libs_dir):
-                await asyncio.to_thread(_shutil.copytree, libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
+            await asyncio.to_thread(copy_libraries, settings.robot_scripts_dir, tmp_dir)
             for d in (tmp_dir, output_dir, scripts_dir):
                 _make_shared_dir(d)
             output_xml = os.path.join(output_dir, "output.xml")
@@ -1077,10 +1077,7 @@ class ExecutionService:
                 f.write(robot_code)
 
             from src.core.config import get_settings
-            real_libs_dir = os.path.join(os.path.dirname(get_settings().robot_scripts_dir), "libs")
-            if os.path.isdir(real_libs_dir):
-                import shutil as _shutil
-                await asyncio.to_thread(_shutil.copytree, real_libs_dir, os.path.join(tmp_dir, "libs"), dirs_exist_ok=True)
+            await asyncio.to_thread(copy_libraries, get_settings().robot_scripts_dir, tmp_dir)
 
             try:
                 variable_file = Path(tmp_dir) / _CASE_VARIABLE_FILE

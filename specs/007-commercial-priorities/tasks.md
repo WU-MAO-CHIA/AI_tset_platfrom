@@ -12,7 +12,11 @@
 ## P1
 
 - [X] 受限 CI 憑證、清單觸發、執行結果及 JUnit XML。
-- [ ] 跨 Web、API 與資料庫的交易對帳。
+- [X] 強化 RF 跨系統測試能力
+  - [X] Runner 與本機執行支援 RequestsLibrary、DatabaseLibrary。
+  - [X] 由 Runner 指定唯讀 SQLite 測試檔，隔離平台資料與憑證。
+  - [X] 提供共用 Keyword，支援 Web、API、SQL 混合腳本及測試包匯出。
+  - [X] 提供 AI 混合腳本提示與範例，以模擬模型回覆和真實 RF 驗證成功及不一致情境。
 - [X] 可攜式 Robot Framework 測試包。
 - [ ] 案例版本差異、回復及 AI 修補驗證。
 - [X] 私有化備份與還原。

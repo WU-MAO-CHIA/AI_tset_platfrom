@@ -14,7 +14,7 @@
 - 用 Job Object 結束整組行程（含受測程式），失敗時退回 taskkill /T /F。
 - /health 額外回報桌面是否鎖定（鎖定時 UI 自動化會失敗）。
 
-只用標準函式庫，image 裡只多 robotframework / Browser / pabot。
+agent 只用標準函式庫，RF 套件由執行環境提供。
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ _ARCHIVE_ENV_KEYS = {"AUTOTEST_API_URL", "AUTOTEST_CAPTCHA_TOKEN"}
 TAIL_CHARS = 2000
 
 # 不接受後端覆寫的環境變數（避免改掉 runner 端的執行環境）
-_PROTECTED_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "PYTHONPATH", "PYTHONHOME",
+_PROTECTED_ENV = {"AUTOTEST_RF_SQLITE_PATH", "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "PYTHONPATH", "PYTHONHOME",
                   "PYTHONSTARTUP", "LD_PRELOAD", "LD_LIBRARY_PATH", "PLAYWRIGHT_BROWSERS_PATH",
                   "NODE_OPTIONS", "NODE_PATH", "RUNNER_TOKEN", "RUNNER_RUN_AS",
                   # Windows
@@ -124,6 +124,9 @@ def build_env(job_env: dict, home: str, windows: bool = IS_WINDOWS) -> dict:
     }
     if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
+    # Only the runner operator selects the test file. Never accept paths from a job.
+    if os.environ.get("AUTOTEST_RF_SQLITE_PATH"):
+        env["AUTOTEST_RF_SQLITE_PATH"] = os.environ["AUTOTEST_RF_SQLITE_PATH"]
     if windows:
         upper = {k.upper(): v for k, v in os.environ.items()}
         env.update({k: upper[k] for k in _WINDOWS_PASSTHROUGH_ENV if k in upper})

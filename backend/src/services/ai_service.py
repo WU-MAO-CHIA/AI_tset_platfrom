@@ -26,8 +26,8 @@ _RF_RULES = """\
 RF 腳本必須遵守以下規則（Robot Framework 7 + Browser library）：
 
 【結構】
-- 只使用 Browser library（Playwright），Settings 區塊宣告：Library    Browser。切勿使用或混用 SeleniumLibrary。
-- 每個 Test Case 都要能單獨執行：Test Setup 呼叫自訂 keyword，依序執行 New Browser（chromium, headless=True）、New Context、New Page 並開啟 ${BASE_URL}；Test Teardown 呼叫 Close Browser。不要使用 Suite Setup / Suite Teardown。
+- 網頁操作只使用 Browser library（Playwright），Settings 區塊宣告 Library    Browser。切勿使用或混用 SeleniumLibrary。
+- 每個 Test Case 都要能單獨執行。有網頁操作時 Test Setup 呼叫自訂 keyword，依序執行 New Browser（chromium, headless=True）、New Context、New Page 並開啟 ${BASE_URL}，Test Teardown 呼叫 Close Browser。不要使用 Suite Setup / Suite Teardown。
 - 每個 *** Test Cases *** 條目必須含 [Documentation] 與 [Tags]。
 - keyword 與參數之間至少以 4 個空白分隔；變數一律寫成 ${NAME}（單層大括號）。
 
@@ -62,10 +62,23 @@ RF 腳本必須遵守以下規則（Robot Framework 7 + Browser library）：
   第二個參數是「$ + 變數名稱」且不加大括號，寫成 ${PASSWORD} 會執行失敗。Fill Secret 不會把機密寫進執行 log。
 
 【可用的 keyword】
-只使用以下 Browser keyword，以及 BuiltIn keyword（如 Log、Should Be Equal、Run Keyword And Return Status）與 IF / FOR 語法：
+網頁操作限用以下 Browser keyword，可搭配 BuiltIn keyword（如 Log、Should Be Equal、Run Keyword And Return Status）與 IF / FOR 語法：
 """ + "、".join(_BROWSER_KEYWORDS) + """
 SeleniumLibrary 的 keyword 在 Browser library 中不存在，禁止使用，例如：""" + "、".join(_SELENIUM_ONLY_KEYWORDS) + """。
 也不要使用 Browser 的 Open Browser：它預設開啟有畫面的瀏覽器，僅供手動除錯。
+
+【跨系統測試】
+- 只有要求 API、SQL 或跨系統比對時，在 Settings 加入下行，共用資源已載入 RequestsLibrary 和唯讀 DatabaseLibrary 查詢工具：
+Resource    ${CURDIR}/../libs/CrossSystem.resource
+- 純 API 或 SQL 測試不需要 Browser、瀏覽器 Setup / Teardown 或網頁骨架。
+- 僅採用使用者提供的端點、欄位、表名及查詢條件。缺少必要資訊請先提問，不能提問時標示 TODO。不可編造 API 或資料庫結構。
+- 先用 Get Text 取得畫面交易編號及比對值，再以同一編號查 API 和 SQL。例如有對應資料時：
+    ${api}=    Get API Field    ${API_URL}/${id}    amount
+    ${db}=    Query Test Value    SELECT amount FROM orders WHERE id = ?    ${id}
+    Check Cross System Value    ${web}    ${api}    ${db}
+- Get API Field 只用於回傳 200 的 GET 和頂層 JSON 欄位。其他明確指定的 HTTP 操作用 RequestsLibrary 的方法並指定 expected_status 與 timeout。保留 TLS 驗證。
+- Query Test Value 使用 Runner 預先配置的 SQLite，限一個 SELECT、一列一欄。動態值用 ? 佔位並逐一傳參數，不可拼接 SQL、寫入資料、要求或輸出資料庫路徑及帳密。
+- Check Cross System Value 逐字比對三個非空值。只有兩個來源時用 Should Be Equal As Strings。需等待入帳時只重試讀取及斷言，不要重送交易。
 
 CAPTCHA 處理規則（當測試頁面可能出現圖形驗證碼時必須遵守）：
 - Settings 區塊額外匯入 CaptchaSolverLibrary（與 Browser library 並列）：

@@ -2,12 +2,15 @@
 import io
 import json
 import os
+import sqlite3
 import sys
 import threading
 import urllib.error
 import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
+from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -59,6 +62,38 @@ def test_env_cannot_override_protected_keys():
     assert env["PATH"] != "/evil" and env["HOME"] == "/home/runner"
     assert "LD_PRELOAD" not in env and "RUNNER_TOKEN" not in env and env.get("PYTHONPATH") is None
     assert env["AUTOTEST_CAPTCHA_TOKEN"] == "cap" and env["MY_VAR"] == "1"
+
+
+def test_runner_owns_test_db_and_runs_shared_keywords(tmp_path, monkeypatch):
+    db = tmp_path / "runner-only.sqlite"
+    sqlite3.connect(db).close()
+    monkeypatch.setenv("AUTOTEST_RF_SQLITE_PATH", str(db))
+    monkeypatch.setenv("DATABASE_URL", "private")
+    env = agent.build_env({"AUTOTEST_RF_SQLITE_PATH": "other", "autotest_rf_sqlite_path": "other"}, "/tmp")
+    assert env["AUTOTEST_RF_SQLITE_PATH"] == str(db)
+    assert "autotest_rf_sqlite_path" not in env and "DATABASE_URL" not in env
+    libs = Path(__file__).resolve().parents[2] / "backend" / "libs"
+    files = {f"libs/{name}": (libs / name).read_text(encoding="utf-8")
+             for name in ("CrossSystem.resource", "ReadOnlySQLite.py")}
+    files["robot_scripts/check.robot"] = """*** Settings ***
+Resource    ${CURDIR}/../libs/CrossSystem.resource
+Library    DatabaseLibrary
+*** Test Cases ***
+Check
+    ${value}=    Query Test Value    SELECT ?    0007
+    Check Cross System Value    0007    0007    ${value}
+    Run Keyword And Expect Error    *API*    Check Cross System Value    0007    7    0007
+    Run Keyword And Expect Error    *缺少*    Check Cross System Value    ${None}    ${None}    ${None}
+"""
+    archive = io.BytesIO()
+    agent.run_job({"tool": "robot", "tests": ["robot_scripts/check.robot"], "timeout": 30},
+                  io.BytesIO(_zip(files)), run_as="", output=archive)
+    with zipfile.ZipFile(archive) as output:
+        xml = output.read("output.xml").decode()
+        root = ElementTree.fromstring(xml)
+        assert root.find("./suite/test/status").get("status") == "PASS", xml[-1600:]
+        assert not root.findall("./errors/msg[@level='ERROR']"), xml[-1600:]
+        assert db.name not in xml
 
 
 def test_extract_rejects_path_traversal(tmp_path):

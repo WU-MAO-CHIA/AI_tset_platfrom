@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from robot.api.parsing import ModelVisitor, get_model
 
 from src.core.path_utils import safe_join
+from src.services.rf_resources import BUILTINS, CROSS_SYSTEM_FILES
 
 
 _MAX_PACKAGE_BYTES = 20 * 1024 * 1024
@@ -18,7 +19,12 @@ _STANDARD_LIBRARIES = {
     "BuiltIn", "Collections", "DateTime", "Dialogs", "OperatingSystem", "Process",
     "Screenshot", "String", "Telnet", "XML",
 }
-_PACKAGES = {"Browser": "robotframework-browser==20.0.0", "FlaUILibrary": "robotframework-flaui==6.0.0"}
+_PACKAGES = {
+    "Browser": "robotframework-browser==20.0.0",
+    "FlaUILibrary": "robotframework-flaui==6.0.0",
+    "RequestsLibrary": "robotframework-requests==0.9.7",
+    "DatabaseLibrary": "robotframework-databaselibrary==2.6.0",
+}
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,8 @@ class RobotPackage:
         if root == "libs" and archive_path.name == "CaptchaSolverLibrary.py":
             return None
         try:
-            source = safe_join(self._roots[root], *parts)
+            builtin = root == "libs" and len(parts) == 1 and parts[0] in CROSS_SYSTEM_FILES
+            source = safe_join(BUILTINS if builtin else self._roots[root], *parts)
             if not source.is_file():
                 return None
             with source.open("rb") as file:
@@ -107,6 +114,8 @@ class RobotPackage:
                     continue
                 path, data = asset
                 self._add(path, data)
+                if path == "libs/ReadOnlySQLite.py":
+                    self._packages[kind].add("DatabaseLibrary")
                 if import_type == "resource" and path not in checked:
                     checked.add(path)
                     pending.append((path, data.decode("utf-8-sig")))
@@ -153,5 +162,6 @@ _README = """# Robot Framework 測試包
    並使用 manifest.json 中的實際檔名。
 
 外部依賴與執行時使用的變數由執行者提供。
+使用 Query Test Value 時，在執行機器設定 AUTOTEST_RF_SQLITE_PATH 指向專用的唯讀 SQLite 測試檔案絕對路徑。
 腳本和共用資源以原始內容匯出，交付前請檢查其中硬編碼的資料。
 """

@@ -62,6 +62,14 @@ class TestRFRulesCaptchaContent:
 class TestSystemPromptsPropagation:
     """All derived prompts must inherit _RF_RULES content."""
 
+    @pytest.mark.parametrize("name", ["chat", "preview", "generate"])
+    def test_cross_system_keywords_and_parameter_binding(self, name):
+        prompt = _rendered_prompts()[name]
+        assert "Resource    ${CURDIR}/../libs/CrossSystem.resource" in prompt
+        assert "Get API Field" in prompt and "Check Cross System Value" in prompt
+        assert "Query Test Value    SELECT amount FROM orders WHERE id = ?    ${id}" in prompt
+        assert "不可拼接 SQL" in prompt
+
     def test_chat_system_prompt_contains_captcha_rules(self):
         assert "CaptchaSolverLibrary" in _CHAT_SYSTEM_PROMPT
 

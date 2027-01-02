@@ -14,6 +14,8 @@ data/
 execution_reports/
 robot_scripts/
 *.db
+*.sqlite
+*.sqlite3
 log.html
 output.xml
 report.html

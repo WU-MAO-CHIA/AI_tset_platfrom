@@ -7,6 +7,7 @@
 | 功能 | 說明 |
 |------|------|
 | 測試案例與清單 | 建立案例（可用 AI 補齊步驟、上傳 RF 腳本），組成清單後一次執行；清單列表顯示每份清單最近 10 次的結果條 |
+| [RF 跨系統測試](docs/rf-cross-system.md) | 用同一筆訂單編號讀取網頁、API 和唯讀 SQLite 測試資料，在 RF 腳本比對結果 |
 | 執行佇列 | 執行請求存進資料庫排隊，試跑優先於同一 Runner 的清單。各 Linux Runner 的並行上限由 `EXECUTION_MAX_CONCURRENT`（預設 1）控制，Windows Runner 固定一次一筆。即時進度從資料庫讀取 |
 | 排程執行（`/schedules`） | 為清單設定每天、每週或固定間隔（至少 15 分鐘）自動執行。後端停機錯過的排程補跑一次；上一輪還在跑就跳過這一輪。時區由 `SCHEDULE_TIMEZONE`（預設 `Asia/Taipei`）設定，`SCHEDULE_ENABLED=false` 可關閉 |
 | 監控儀表板（`/dashboard`） | 僅管理員可見，顯示目前佇列、執行中的測試與排程狀態 |

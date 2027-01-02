@@ -1,0 +1,12 @@
+# 選用。僅掛載測試專用的 SQLite 檔案，不向 Runner 提供平台資料卷或連線憑證。
+services:
+  runner:
+    environment:
+      AUTOTEST_RF_SQLITE_PATH: /run/autotest/test.sqlite
+    volumes:
+      - type: bind
+        source: ${RF_TEST_DB_FILE:?請提供專用 SQLite 測試檔案的絕對路徑}
+        target: /run/autotest/test.sqlite
+        read_only: true
+        bind:
+          create_host_path: false

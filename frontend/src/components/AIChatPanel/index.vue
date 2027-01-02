@@ -21,6 +21,10 @@
       <div v-if="messages.length === 0" class="empty-hint">
         <p>描述操作步驟與預期結果，AI 會據此產生測試腳本。</p>
         <p class="example">例如「將商品加入購物車，確認數量從 0 變成 1。」</p>
+        <button v-if="!inputText && !loading" type="button" class="cross-example" @click="fillCrossSystemExample">
+          帶入 Web、API、SQL 比對範例
+        </button>
+        <p class="example-note">SQL 需先在 Runner 設定唯讀 SQLite 測試檔。請勿在對話中輸入帳密。</p>
       </div>
       <div
         v-for="(msg, idx) in messages"
@@ -54,6 +58,7 @@
 
     <div class="chat-input-area">
       <textarea
+        ref="input"
         v-model="inputText"
         aria-label="測試需求" placeholder="輸入測試需求或修改指示…"
         rows="3"
@@ -98,6 +103,20 @@ const emit = defineEmits<{
 
 const messages = ref<ChatMessage[]>([])
 const inputText = ref('')
+const input = ref<HTMLTextAreaElement>()
+
+function fillCrossSystemExample() {
+  const url = 'https://shop.example.test'
+  inputText.value = [
+    `開啟 ${url}，從 #order-id 取得訂單編號，從 #amount 取得金額。`,
+    '以同一編號向同一網站發出 GET /orders/{訂單編號}，讀取 JSON 欄位 amount。',
+    '用 Query Test Value 執行 SELECT amount FROM orders WHERE id = ?，以訂單編號綁定參數。',
+    '用 Check Cross System Value 確認畫面、API 及資料庫的金額相同。',
+  ].join('\n')
+  const start = inputText.value.indexOf(url)
+  input.value?.focus()
+  nextTick(() => input.value?.setSelectionRange(start, start + url.length))
+}
 const loading = ref(false)
 const trialInProgress = ref(false)
 const trialStreamMessage = ref<string | null>(null)
@@ -264,6 +283,8 @@ h2 { font-size: var(--fs-14); }
 .chat-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; }
 .empty-hint { line-height: 1.8; color: var(--ink-muted); }
 .example { margin-top: 10px; }
+.cross-example { margin-top: 18px; color: var(--brand-strong); }
+.example-note { margin-top: 6px; font-size: var(--fs-12); }
 .chat-bubble + .chat-bubble { margin-top: 20px; }
 .sender { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--ink-muted); margin-bottom: 4px; }
 .bubble-assistant .sender { color: var(--brand-strong); }

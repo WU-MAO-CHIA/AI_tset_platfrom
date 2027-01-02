@@ -1,4 +1,6 @@
 # 只裝執行測試需要的套件；版本與 backend/requirements.in 一致
 robotframework==7.4.2
+robotframework-requests==0.9.7
+robotframework-databaselibrary==2.6.0
 robotframework-browser==20.0.0
 robotframework-pabot==5.2.2

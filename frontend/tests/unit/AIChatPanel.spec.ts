@@ -22,6 +22,19 @@ vi.mock('../../src/services/caseApi', () => ({
 describe('AIChatPanel', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('跨系統範例只填入草稿，不自動送出或覆蓋輸入', async () => {
+    const wrapper = mount(AIChatPanel, { props: { selectedModel: 'test' } })
+    const input = wrapper.get('textarea')
+    await wrapper.get('.cross-example').trigger('click')
+    expect(input.element.value.match(/https:\/\/shop\.example\.test/g)).toHaveLength(1)
+    expect(input.element.value).toContain('GET /orders/')
+    expect(input.element.value).toContain('WHERE id = ?')
+    expect(input.element.value).toContain('Check Cross System Value')
+    expect(caseApiModule.caseApi.chatPreview).not.toHaveBeenCalled()
+    await input.setValue('保留這段需求')
+    expect(wrapper.find('.cross-example').exists()).toBe(false)
+  })
+
   it('renders chat input textarea', () => {
     const wrapper = mount(AIChatPanel, {
       props: { selectedModel: 'claude-3-5-sonnet-20241022' },
