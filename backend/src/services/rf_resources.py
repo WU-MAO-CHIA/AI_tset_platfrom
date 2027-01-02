@@ -3,7 +3,7 @@ import shutil
 from pathlib import Path
 
 BUILTINS = Path(__file__).resolve().parents[2] / "libs"
-CROSS_SYSTEM_FILES = {"CrossSystem.resource", "ReadOnlySQLite.py"}
+CROSS_SYSTEM_FILES = {"CrossSystem.resource", "ReadOnlySQLite.py", "Acceptance.resource"}
 
 
 def copy_libraries(scripts_dir: str, workdir: str) -> None:

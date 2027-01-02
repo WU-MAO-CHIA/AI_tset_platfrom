@@ -33,6 +33,7 @@
             <td class="cell-actions text-actions">
               <button class="btn-secondary btn-sm" :data-testid="`btn-check-${row.id}`" @click="onCheck(row)">重新檢查</button>
               <button v-if="row.enabled" class="btn-secondary btn-sm" @click="openReadiness(row)">部署健檢</button>
+              <button class="btn-secondary btn-sm" @click="variableTarget = row">RF 變數</button>
               <template v-if="!row.is_builtin">
                 <button class="btn-secondary btn-sm" :data-testid="`btn-edit-${row.id}`" @click="openEdit(row)">編輯</button>
                 <button class="btn-danger btn-sm" :data-testid="`btn-delete-${row.id}`" @click="onDelete(row)">刪除</button>
@@ -41,6 +42,11 @@
           </tr>
         </tbody>
       </table>
+
+      <ElDialog :model-value="!!variableTarget" :title="'RF 變數 · ' + variableTarget?.name"
+        width="min(640px, 100% - 32px)" @update:model-value="variableTarget = null">
+        <RunnerVariables v-if="variableTarget" :key="variableTarget.id" :environment-id="variableTarget.id" />
+      </ElDialog>
 
       <ElDialog v-model="readinessOpen" :title="`部署健檢 · ${readinessTarget?.name || ''}`" width="min(480px, 100% - 32px)">
         <p v-if="readinessLoading" role="status">正在檢查執行環境…</p>
@@ -99,6 +105,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import RunnerVariables from '../components/RunnerVariables.vue'
 import {
   ElButton, ElConfigProvider, ElDialog, ElForm, ElFormItem, ElInput, ElRadio, ElRadioGroup, ElSwitch,
 } from 'element-plus'
@@ -119,6 +126,7 @@ import {
 } from '../services/runnerEnvironmentApi'
 
 const environments = ref<RunnerEnvironment[]>([])
+const variableTarget = ref<RunnerEnvironment | null>(null)
 const loading = ref(false)
 const errorMsg = ref('')
 const readinessOpen = ref(false)

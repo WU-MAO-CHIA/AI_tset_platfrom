@@ -2,7 +2,7 @@
   <div class="page dashboard">
     <header class="page-heading">
       <h1>監控儀表板</h1>
-      <div class="inline-actions">
+      <div v-if="!quality" class="inline-actions">
         <span class="muted">
           <template v-if="data">上次更新 <time class="mono" :datetime="data.generated_at" :title="data.timezone">{{ clock }}</time> · </template>
           每 {{ REFRESH_SEC }} 秒更新
@@ -12,6 +12,12 @@
         </button>
       </div>
     </header>
+    <div class="tabs case-tabs" role="group" aria-label="監控項目">
+      <button class="tab-btn" :class="{ active: !quality }" :aria-pressed="!quality" @click="quality = false; load()">即時監控</button>
+      <button class="tab-btn" :class="{ active: quality }" :aria-pressed="quality" @click="quality = true">品質趨勢</button>
+    </div>
+    <QualityTrends v-if="quality" />
+    <template v-else>
     <p v-if="errorMsg" class="error-text" role="alert" data-testid="dashboard-error">{{ errorMsg }}，將於下次更新時重試。</p>
     <p v-if="!data && loading" class="muted" role="status">正在載入執行佇列與排程…</p>
 
@@ -76,6 +82,7 @@
         <p v-else class="empty-state">目前沒有啟用的排程</p>
       </section>
     </template>
+    </template>
   </div>
 </template>
 
@@ -83,18 +90,20 @@
 import { computed, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import AppIcon from '../components/AppIcon.vue'
+import QualityTrends from '../components/QualityTrends.vue'
 import StatusBadge from '../components/StatusBadge/index.vue'
 import { getDashboard, type Dashboard, type DashboardExecution } from '../services/dashboardApi'
 import { describeFrequency, formatScheduleTime, triggerLabel } from '../utils/scheduleFormat'
 
 const REFRESH_SEC = 5
+const quality = ref(false)
 
 const data = ref<Dashboard | null>(null)
 const loading = ref(false)
 const errorMsg = ref('')
 
 async function load() {
-  if (loading.value) return
+  if (loading.value || quality.value) return
   loading.value = true
   try {
     data.value = await getDashboard()

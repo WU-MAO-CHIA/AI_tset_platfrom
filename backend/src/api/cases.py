@@ -22,7 +22,7 @@ from src.repositories.execution_repo import ExecutionRepository
 from src.services.case_service import CaseService
 from src.services.media_service import MediaService
 from src.services.ai_service import AIService
-from src.services.app_setting_service import AppSettingService
+from src.services.project_settings import authorize_ai
 
 router = APIRouter(prefix="/cases", tags=["cases"], dependencies=[Depends(get_current_user)])
 
@@ -581,7 +581,7 @@ async def preview_rf_code(body: PreviewRFRequest, session: AsyncSession = Depend
         raise HTTPException(422, detail={"error": "steps_too_long", "message": "main_steps exceeds 10000 characters"})
 
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model, _ = await authorize_ai(session, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider)
     rf_code = await ai_service.preview_robot_code(
@@ -601,7 +601,7 @@ async def ai_complete_steps_preview(
 ):
     """AI complete without a saved case — no media context."""
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model, _ = await authorize_ai(session, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
     completed = await ai_service.complete_steps(
@@ -619,18 +619,18 @@ async def ai_complete_steps(
     session: AsyncSession = Depends(get_db),
 ):
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model, policy = await authorize_ai(session, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
 
     from src.repositories.test_case_repo import TestCaseRepository
     repo = TestCaseRepository(session)
     case = await repo.get(case_id)
-    media_attachments = case.attachments if case else []
+    media_attachments = case.attachments if case and not policy.text_only else []
 
     completed = await ai_service.complete_steps(
         partial_steps=body.partial_steps,
-        description=body.description or (case.description if case else ""),
+        description=body.description or (case.description if case and not policy.text_only else ""),
         media_attachments=media_attachments,
     )
     return {"completed_steps": completed, "model_used": model}
@@ -643,7 +643,7 @@ async def chat_preview(
 ):
     """Stateless AI chat for the case-creation page — no case required, nothing persisted."""
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
+    model, policy = await authorize_ai(session, body.llm_model)
     provider = get_provider(model, settings)
     ai_service = AIService(provider=provider)
 
@@ -653,12 +653,12 @@ async def chat_preview(
         if m.role in ("user", "assistant") and m.content
     ]
     response = await ai_service.chat_and_generate_rf(
-        messages=history,
+        messages=[] if policy.text_only else history,
         user_message=body.message,
         llm_model=model,
-        rf_code=body.rf_code,
+        rf_code=None if policy.text_only else body.rf_code,
         rf_context_mode=body.rf_context_mode or "full",
-        element_catalog=body.catalog,
+        element_catalog=None if policy.text_only else body.catalog,
     )
     return {"assistant_message": response["assistant_message"], "rf_code": response["rf_code"]}
 
@@ -723,6 +723,7 @@ async def explore_page(
     if not case:
         raise HTTPException(404, detail={"error": "not_found", "message": "案例不存在"})
 
+    model, _ = await authorize_ai(session, body.llm_model, needs_context=True)
     from src.services.page_explorer_service import validate_explore_url
     try:
         # DNS resolution blocks — keep it off the event loop. NOTE: this check
@@ -736,7 +737,6 @@ async def explore_page(
     credentials = _resolve_credential_vars(case.test_data, body.variables)
 
     settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
     provider = get_provider(model, settings)
 
     embarked = launch_explore_session(
@@ -779,23 +779,19 @@ async def chat_with_ai(
     if not case:
         raise HTTPException(404, detail={"error": "not_found", "message": "案例不存在"})
 
-    # Load existing chat history for context
-    from sqlalchemy import select
-    stmt = select(CaseChatMessage).where(CaseChatMessage.case_id == case_id).order_by(CaseChatMessage.created_at)
-    result = await session.execute(stmt)
-    history = result.scalars().all()
-    # Trial-run-result messages (role="system") are for UI display only — the
-    # Anthropic Messages API rejects a bare "system" role turn mid-conversation.
-    messages = [{"role": m.role, "content": m.content} for m in history if m.role != "system"]
+    model, policy = await authorize_ai(session, body.llm_model)
+    messages = []
+    rf_code = None
+    if not policy.text_only:
+        from sqlalchemy import select
+        stmt = select(CaseChatMessage).where(CaseChatMessage.case_id == case_id).order_by(CaseChatMessage.created_at)
+        history = (await session.execute(stmt)).scalars().all()
+        # System messages contain trial results and are for display only.
+        messages = [{"role": m.role, "content": m.content} for m in history if m.role != "system"]
+        rf_record = await RobotScriptRepository(session).get_by_case_id(case_id)
+        rf_code = rf_record.rf_code if rf_record else None
 
-    # Fetch RF code for context injection
-    rf_repo = RobotScriptRepository(session)
-    rf_record = await rf_repo.get_by_case_id(case_id)
-    rf_code = rf_record.rf_code if rf_record else None
-
-    settings = get_settings()
-    model = body.llm_model or await AppSettingService(session).get_active_model()
-    provider = get_provider(model, settings)
+    provider = get_provider(model, get_settings())
     ai_service = AIService(provider=provider)
 
     response = await ai_service.chat_and_generate_rf(
@@ -804,7 +800,7 @@ async def chat_with_ai(
         llm_model=model,
         rf_code=rf_code,
         rf_context_mode=body.rf_context_mode or "full",
-        element_catalog=body.catalog,
+        element_catalog=None if policy.text_only else body.catalog,
     )
 
     # Persist user message and assistant response

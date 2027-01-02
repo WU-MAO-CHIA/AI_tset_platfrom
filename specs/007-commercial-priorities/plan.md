@@ -30,6 +30,13 @@ python backend/scripts/run_ci_checklist.py CHECKLIST_ID --request-id PIPELINE_JO
 
 由 RF 腳本負責交易識別、取值、比對及失敗判斷。平台提供混合腳本提示、共用 Keyword、執行環境及匯出支援。第一版由 Runner 管理員指定專用唯讀 SQLite 測試檔。以同一訂單的網頁金額、API 欄位和 SQL 結果驗收，涵蓋一致、不一致與缺值情境。詳見 [操作說明](../../docs/rf-cross-system.md)。
 
+## P2 品質分析與驗收
+
+1. 從已結束的執行紀錄按 UTC 日彙總案例結果，依案例、版本與 Runner 以視窗函式計算通過狀態的切換次數。監控頁按需查詢近 7、30 或 90 天。
+2. 沿用加密的 app_settings 與 RF 變數檔。每個 Runner 可獨立設定變數，優先順序從高到低為清單覆寫、SQL 動態測資、Runner 變數和案例預設值。移除 Runner 時清除其設定。
+3. 將付款、庫存與環境驗證放進建立案例流程，共用 Acceptance.resource，支援試跑、清單和匯出。
+4. 每套平台以一個專案管理 AI 政策。後端在呼叫模型前驗證允許的服務和模型 ID，限制上下文資料，政策無法讀取時停止請求。詳見 [操作與驗收說明](../../docs/quality-and-acceptance.md)。
+
 ## 可攜式 Robot Framework 測試包
 
 在清單詳細頁選擇「下載 Robot 測試包」。ZIP 包含 Robot 腳本、本機可解析的資源、平台依賴與變數範本。`manifest.json` 記錄案例版本、檔名、執行平台及需另行提供的依賴。解壓縮後依內附 README 使用標準 `robot` CLI 驗收單一案例。平台儲存的測資值、外部資料庫連線和憑證由執行者另行提供。交付前請檢視腳本內原有的硬編碼資料。

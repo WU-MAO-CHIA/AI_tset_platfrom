@@ -240,6 +240,8 @@ async def get_active_model(db: AsyncSession = Depends(get_db)):
 
 @router.put("/active-model", response_model=ModelResponse, dependencies=[Depends(require_admin)])
 async def set_active_model(body: SetActiveModelRequest, db: AsyncSession = Depends(get_db)):
-    await AppSettingService(db).set_active_model(body.model)
+    from src.services.project_settings import authorize_ai
+    model, _ = await authorize_ai(db, body.model)
+    await AppSettingService(db).set_active_model(model)
     await db.commit()
-    return {"model": body.model}
+    return {"model": model}

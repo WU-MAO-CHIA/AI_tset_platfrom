@@ -248,6 +248,7 @@ async def health_check():
 
 from src.api.auth import router as auth_router  # noqa: E402
 from src.api.admin import router as admin_router  # noqa: E402
+from src.api.project_settings import router as project_settings_router  # noqa: E402
 from src.api.cases import router as cases_router  # noqa: E402
 from src.api.ci import admin_router as ci_admin_router, router as ci_router  # noqa: E402
 from src.api.checklists import router as checklists_router  # noqa: E402
@@ -265,6 +266,7 @@ from src.api.runner_environments import router as runner_environments_router  # 
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
+app.include_router(project_settings_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(cases_router, prefix="/api/v1")
 app.include_router(ci_router, prefix="/api/v1")

@@ -1,5 +1,16 @@
 <template>
   <form class="case-form" @submit.prevent="onSubmit">
+    <div v-if="!caseId" class="field templates">
+      <label for="acceptance-template">驗收範本</label>
+      <div class="inline-actions">
+        <select id="acceptance-template" v-model="templateId">
+          <option value="">從空白案例開始</option>
+          <option v-for="item in templates" :key="item.id" :value="item.id">{{ item.name }}</option>
+        </select>
+        <button v-if="chosen" type="button" class="btn-secondary" @click="applyTemplate">套用範本</button>
+      </div>
+      <p v-if="chosen" class="hint">{{ chosen.setup }}。套用後可在「測試步驟」編輯 RF 腳本。</p>
+    </div>
     <!-- 編輯時顯示自動生成的案例編號（唯讀）；建立時由後端自動生成，無需輸入 -->
     <div v-if="caseId && initialData?.case_number" class="field">
       <label for="case-number">案例編號</label>
@@ -102,6 +113,9 @@ import RFCodeUpload from '../RFCodeUpload/index.vue'
 import RFCodePreview from '../RFCodePreview/index.vue'
 import RunnerEnvironmentSelect from '../RunnerEnvironmentSelect/index.vue'
 import { caseApi } from '../../services/caseApi'
+import health from '../../templates/health.robot?raw'
+import payment from '../../templates/payment.robot?raw'
+import stock from '../../templates/stock.robot?raw'
 import {
   BUILTIN_ENVIRONMENT_ID, kindOf, listEnvironments, type RunnerEnvironment,
 } from '../../services/runnerEnvironmentApi'
@@ -111,6 +125,7 @@ const props = defineProps<{
   initialData?: Record<string, any>
   mainSteps?: string
   selectedModel?: string
+  hasDraftScript?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -140,6 +155,31 @@ const form = reactive({
   runner_environment_id: BUILTIN_ENVIRONMENT_ID as string | null,
 })
 const environments = ref<RunnerEnvironment[]>([])
+const templates = [
+  { id: 'health', name: '服務狀態與環境識別', code: health,
+    setup: '在執行環境設定 BASE_URL 與 EXPECTED_ENV',
+    steps: '1. GET /health，確認 HTTP 200。\n2. 確認 status 為 ok，environment 與 EXPECTED_ENV 一致。' },
+  { id: 'payment', name: '金融付款狀態驗收', code: payment,
+    setup: '設定 BASE_URL、PAYMENT_ID、EXPECTED_STATUS，使用已存在的測試付款紀錄',
+    steps: '1. GET /payments/{PAYMENT_ID}，確認 HTTP 200。\n2. 比對 status 和 EXPECTED_STATUS。' },
+  { id: 'stock', name: '零售庫存一致性驗收', code: stock,
+    setup: '設定 BASE_URL、SKU，並在 Runner 提供含 inventory 表的唯讀 SQLite 測試檔',
+    steps: '1. 以 SKU 查詢 inventory 表的 quantity。\n2. GET /inventory/{SKU}，確認 API 的 quantity 與資料庫相同。' },
+]
+const templateId = ref('')
+const chosen = computed(() => templates.find(t => t.id === templateId.value))
+
+function applyTemplate() {
+  const item = chosen.value
+  if (!item) return
+  if ((form.name || form.precondition_steps || effectiveMainSteps.value || rfCode.value || props.hasDraftScript)
+    && !window.confirm('套用範本會取代名稱、前置條件、主要步驟與 RF 腳本。確定要繼續嗎？')) return
+  form.name = item.name
+  form.precondition_steps = item.setup + '。BASE_URL 結尾不加斜線，請依受測系統調整端點及欄位。'
+  internalMainSteps.value = item.steps
+  emit('update:main-steps', item.steps)
+  onRfFileLoaded(item.code)
+}
 
 // 既有腳本使用的函式庫與所選環境的類型不符時提醒（網頁用 Browser、桌面用 FlaUI）
 const libraryMismatch = computed(() => {
@@ -303,6 +343,9 @@ defineExpose({ takePendingRfCode, acceptSavedScript, onRfFileLoaded })
 
 <style scoped>
 .case-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; container-type: inline-size; }
+.templates { padding: 14px; background: var(--brand-soft); border-radius: var(--radius-lg); }
+.templates .inline-actions { flex-wrap: wrap; }
+.templates select { max-width: 100%; }
 .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 @container (max-width: 680px) {
   .settings { grid-template-columns: 1fr; }

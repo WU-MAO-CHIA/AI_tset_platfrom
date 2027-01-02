@@ -19,7 +19,7 @@ from src.core.config import get_settings
 from src.core.database import get_db
 from src.core.llm_provider import get_provider
 from src.core.security import CAPTCHA_SCOPE, JWTError, decode_token
-from src.services.app_setting_service import AppSettingService
+from src.services.project_settings import authorize_ai
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -77,7 +77,7 @@ async def solve_captcha(
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=422, detail="invalid base64 image")
 
-    model = body.model or await AppSettingService(db).get_active_model()
+    model, _ = await authorize_ai(db, body.model, needs_context=True)
     provider = get_provider(model, get_settings())
     # provider 的 vision 介面讀檔案路徑（與附件共用），先寫到暫存檔
     fd, path = tempfile.mkstemp(suffix=".img")

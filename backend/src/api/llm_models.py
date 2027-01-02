@@ -11,6 +11,7 @@ from src.core.config import get_settings
 from src.core.database import get_db
 from src.core.dependencies import get_current_user
 from src.services.app_setting_service import AppSettingService
+from src.services.project_settings import read_policy
 
 router = APIRouter(
     prefix="/llm-models", tags=["llm-models"], dependencies=[Depends(get_current_user)]
@@ -168,11 +169,16 @@ class LlmModelListResponse(BaseModel):
 @router.get("", response_model=LlmModelListResponse)
 async def list_llm_models(db: AsyncSession = Depends(get_db)):
     settings = get_settings()
+    policy = await read_policy(db)
+    if policy.mode == "off":
+        return {"models": [], "default": ""}
 
     # 有 Key 才查/顯示該供應商；無 Key 直接隱藏（前端本就過濾 requires_setup）。
     anthropic_key = settings.anthropic_api_key if _is_valid_key(settings.anthropic_api_key) else ""
     openai_key = settings.openai_api_key if _is_valid_key(settings.openai_api_key) else ""
 
+    if policy.mode == "ollama":
+        anthropic_key = openai_key = ""
     live_anthropic, live_openai, ollama_models = await asyncio.gather(
         _fetch_anthropic_models(anthropic_key),
         _fetch_openai_models(openai_key),
@@ -189,4 +195,7 @@ async def list_llm_models(db: AsyncSession = Depends(get_db)):
 
     # default = 目前啟用模型（DB 優先，無則 .env DEFAULT_LLM_MODEL）
     default = await AppSettingService(db).get_active_model()
+    models = [m for m in models if policy.permits(m["id"])]
+    if not policy.permits(default):
+        default = ""
     return {"models": models, "default": default}

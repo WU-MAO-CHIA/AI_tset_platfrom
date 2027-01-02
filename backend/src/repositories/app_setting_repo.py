@@ -28,14 +28,16 @@ class AppSettingRepository:
         )
         return result.scalar_one_or_none()
 
-    async def get_decrypted(self, key: str) -> Optional[str]:
+    async def get_decrypted(self, key: str, *, strict: bool = False) -> Optional[str]:
         record = await self.get(key)
-        if not record or not record.encrypted_value:
+        if not record:
             return None
         try:
             fernet = _get_fernet()
             return fernet.decrypt(record.encrypted_value.encode()).decode()
-        except Exception:
+        except Exception as exc:
+            if strict:
+                raise ValueError("設定無法解密") from exc
             return None
 
     async def set(self, key: str, value: str) -> AppSetting:

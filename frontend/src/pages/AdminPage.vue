@@ -152,6 +152,7 @@
           @change="onActiveModelChange($event)"
         >
           <option v-if="!groupedModels.length" value="">{{ busy.llm ? '載入中…' : '沒有可用的模型' }}</option>
+          <option v-else-if="!availableModels.some(m => m.id === activeModel)" disabled :value="activeModel">請選擇允許的模型</option>
           <optgroup v-for="group in groupedModels" :key="group.provider" :label="group.label">
             <option v-for="m in group.models" :key="m.id" :value="m.id">{{ m.name }}</option>
           </optgroup>
@@ -172,6 +173,7 @@
       </table>
     </section>
     <NotificationHistory v-if="activeTab === 'notifications'" />
+    <AIPolicyForm v-if="activeTab === 'policy'" :active-model="activeModel" @saved="reload('llm')" />
   </div>
 </template>
 
@@ -182,6 +184,7 @@ import type { UserRecord, SystemCategory, LlmModel } from '../services/adminApi'
 import { confirmAction } from '../composables/useConfirm'
 import { formatDate } from '../utils/format'
 import NotificationHistory from '../components/NotificationHistory.vue'
+import AIPolicyForm from '../components/AIPolicyForm.vue'
 import ListToolbar from '../components/ListToolbar.vue'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -192,6 +195,7 @@ const tabs = [
   { key: 'users', label: '帳號管理' },
   { key: 'categories', label: '系統別管理' },
   { key: 'llm', label: 'LLM 設定' },
+  { key: 'policy', label: 'AI 資料政策' },
   { key: 'notifications', label: '執行通知' },
 ]
 const activeTab = ref('users')

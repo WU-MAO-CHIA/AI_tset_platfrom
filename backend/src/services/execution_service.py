@@ -98,8 +98,9 @@ def _normalize_rf_var_name(raw: Optional[str]) -> Optional[str]:
 
 def _resolve_case_variables(
     test_data_items, actual_values: Optional[dict] = None, db_values: Optional[dict[str, str]] = None,
+    *, environment: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
-    """依序套用案例預設值、查詢資料列及清單覆寫值。"""
+    """依序套用案例預設值、Runner 環境、查詢資料列及清單覆寫值。"""
     variables: dict[str, tuple[str, str]] = {}
     name_to_var: dict[str, str] = {}
 
@@ -116,6 +117,9 @@ def _resolve_case_variables(
         val = getattr(td, "field_value", None)
         if val is not None:
             variables[normalize(var_name, ignore="_")] = (var_name, str(val))
+
+    for var_name, value in (environment or {}).items():
+        variables[normalize(var_name, ignore="_")] = (var_name, value)
 
     for var_name, value in (db_values or {}).items():
         variables[normalize(var_name, ignore="_")] = (var_name, value)
@@ -394,7 +398,7 @@ class ExecutionService:
         else:
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=source_case_id, robot_code=robot_code, timeout_sec=60, report_dest=_report_dest,
-                target=target, variables=_resolve_case_variables(case.test_data),
+                target=target, variables=_resolve_case_variables(case.test_data, environment=target.variables),
             )
 
         if release_environment and case_environments and (env_id := case_environments.get(source_case_id)):
@@ -506,7 +510,13 @@ class ExecutionService:
 
             # Call AI to get suggestion
             settings = get_settings()
-            provider = get_provider(settings.default_llm_model, settings)
+            from fastapi import HTTPException
+            from src.services.project_settings import authorize_ai
+            try:
+                model, _ = await authorize_ai(session, None, needs_context=True)
+            except HTTPException:
+                return
+            provider = get_provider(model, settings)
             suggestion = await provider.complete(prompt)
 
             # Save AI suggestion as chat message
@@ -614,7 +624,6 @@ class ExecutionService:
                     case_versions[cid] = case.version or 1
                     case_scripts[cid] = db_scripts.get(cid) or _read_disk_robot_script(settings, case.case_number)
                     if case_scripts[cid]:
-                        case_variables[cid] = _resolve_case_variables(case.test_data, actual_values_by_case.get(cid))
                         if case.db_test_data:
                             case_data_inputs[cid] = (case.db_test_data, list(case.test_data), actual_values_by_case.get(cid))
 
@@ -636,6 +645,10 @@ class ExecutionService:
                 if env_id in failures:
                     unavailable[cid] = failures[env_id]
                 else:
+                    case_variables[cid] = _resolve_case_variables(
+                        cases_by_id[cid].test_data, actual_values_by_case.get(cid),
+                        environment=targets[env_id].variables,
+                    )
                     groups.setdefault(env_id, []).append(cid)
 
         if release_environment and case_environments:
@@ -861,7 +874,9 @@ class ExecutionService:
         media = []
         for number, values in enumerate(rows, 1):
             row_dest = Path(report_dest) / f"row-{number}"
-            variables = _resolve_case_variables(test_data_items, actual_values, values)
+            variables = _resolve_case_variables(
+                test_data_items, actual_values, values, environment=getattr(target, "variables", None),
+            )
             result = await ExecutionService._run_single_case_with_timeout(
                 case_id=case_id, robot_code=robot_code, timeout_sec=timeout_sec,
                 report_dest=str(row_dest), target=target, variables=variables,

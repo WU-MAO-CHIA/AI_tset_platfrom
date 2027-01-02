@@ -24,6 +24,7 @@
     <div v-show="activeTab === 'basic'" class="tab-content">
       <TestCaseForm
         ref="formRef"
+        :has-draft-script="!!rfCode"
         :main-steps="mainSteps"
         :selected-model="selectedModel"
         @update:main-steps="mainSteps = $event"

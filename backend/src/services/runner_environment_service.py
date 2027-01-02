@@ -7,7 +7,7 @@ RUNNER_URL / RUNNER_TOKEN；EXECUTION_RUNNER=local 時代表後端自己執行�
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
@@ -18,6 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import get_settings
+from src.repositories.app_setting_repo import AppSettingRepository
+from src.services.project_settings import read_variables, variables_key
 from src.core.secret_box import SecretDecryptError, decrypt_secret, encrypt_secret
 from src.models.runner_environment import (
     BUILTIN_ENVIRONMENT_ID,
@@ -56,6 +58,7 @@ class RunnerTarget:
     kind: str
     url: Optional[str] = None
     token: Optional[str] = None
+    variables: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 BUILTIN_TARGET = RunnerTarget(id=BUILTIN_ENVIRONMENT_ID, name=BUILTIN_ENVIRONMENT_NAME, kind=KIND_LINUX)
@@ -197,6 +200,9 @@ class RunnerEnvironmentService:
             await self._session.execute(
                 update(ExecutionSchedule).where(column == environment_id).values({column.key: None})
             )
+        stored = await AppSettingRepository(self._session).get(variables_key(environment_id))
+        if stored:
+            await self._session.delete(stored)
         await self._session.delete(row)
         await self._session.flush()
         _health.pop(environment_id, None)
@@ -254,6 +260,14 @@ class RunnerEnvironmentService:
             raise ValueError("執行環境的類型不符")
 
     async def resolve(self, environment_id: Optional[str]) -> RunnerTarget:
+        target = await self._resolve_target(environment_id)
+        try:
+            variables = await read_variables(self._session, target.id)
+        except ValueError as exc:
+            raise EnvironmentUnavailable("環境變數無法讀取，請聯絡管理員") from exc
+        return replace(target, variables=variables) if variables else target
+
+    async def _resolve_target(self, environment_id: Optional[str]) -> RunnerTarget:
         if environment_id == BUILTIN_ENVIRONMENT_ID:
             return BUILTIN_TARGET
         if not environment_id:

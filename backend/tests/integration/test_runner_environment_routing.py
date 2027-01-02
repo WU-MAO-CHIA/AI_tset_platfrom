@@ -93,6 +93,24 @@ async def _results(maker, execution_id):
     return rows, record
 
 
+async def test_rf_variables_per_runner(isolated_app, runners):
+    from src.services.project_settings import EnvironmentVariables, variables_key
+    from src.repositories.app_setting_repo import AppSettingRepository
+
+    other, cases, execution_id = await _setup(isolated_app, runners["other_url"])
+    async with isolated_app() as db:
+        for runner, stage in [(other, "UAT"), (BUILTIN_ENVIRONMENT_ID, "QA")]:
+            values = EnvironmentVariables(variables={"STAGE": stage})
+            await AppSettingRepository(db).set(variables_key(runner), values.model_dump_json())
+        await db.commit()
+    for number, expected in [("R-001", "QA"), ("R-002", "UAT"), ("R-003", "QA")]:
+        script = "*** Test Cases ***\nStage\n    Should Be Equal    ${STAGE}    " + expected + "\n"
+        Path(get_settings().robot_scripts_dir, f"{number}.robot").write_text(script, encoding="utf-8")
+    await REAL_EXECUTE_ALL(execution_id, cases, 1)
+    rows, record = await _results(isolated_app, execution_id)
+    assert record.passed_count == 3, [row.failure_message for row in rows]
+
+
 async def test_cases_run_on_their_default_environment(isolated_app, runners):
     env_id, case_ids, execution_id = await _setup(isolated_app, runners["other_url"])
 

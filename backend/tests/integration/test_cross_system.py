@@ -52,6 +52,12 @@ def portal():
                 mime = "text/html"
             elif self.path == "/orders/0007":
                 body, mime = b'{"amount":125}', "application/json"
+            elif self.path == "/health":
+                body, mime = b'{"environment":"qa","status":"ok"}', "application/json"
+            elif self.path == "/payments/0007":
+                body, mime = b'{"status":"settled"}', "application/json"
+            elif self.path == "/inventory/0007":
+                body, mime = b'{"quantity":8}', "application/json"
             else:
                 self.send_error(404)
                 return
@@ -68,6 +74,32 @@ def portal():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("name,variables,expected", [
+    ("health", {"EXPECTED_ENV": "qa"}, "passed"),
+    ("health", {"EXPECTED_ENV": "prod"}, "failed"),
+    ("payment", {"PAYMENT_ID": "0007", "EXPECTED_STATUS": "settled"}, "passed"),
+    ("stock", {"SKU": "0007"}, "passed"),
+])
+async def test_acceptance_templates(isolated_app, orders, portal, tmp_path, name, variables, expected):
+    with closing(sqlite3.connect(orders)) as conn:
+        conn.execute("CREATE TABLE inventory(sku TEXT, quantity INTEGER)")
+        conn.execute("INSERT INTO inventory VALUES ('0007', 8)")
+        conn.commit()
+    template = EXAMPLE.parents[2] / "frontend" / "src" / "templates" / f"{name}.robot"
+    code = template.read_text(encoding="utf-8")
+    result = await ExecutionService._run_single_case_with_timeout(
+        name, code, 30, report_dest=str(tmp_path / "report"), variables={"BASE_URL": portal, **variables},
+    )
+    assert result["status"] == expected, result
+    if expected == "failed":
+        assert "受測環境不符" in result["failure_message"]
+    case = PackageCase("RF-002", name, 1, "web", code, tuple(variables))
+    with ZipFile(BytesIO(RobotPackage(tmp_path / "scripts").build("Checks", [case]))) as archive:
+        assert "libs/Acceptance.resource" in archive.namelist()
+        assert "libs/CrossSystem.resource" in archive.namelist()
+        assert not json.loads(archive.read("manifest.json"))["external_imports"]
 
 
 @pytest.mark.parametrize("mismatch", [False, True])

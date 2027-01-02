@@ -79,6 +79,11 @@ Resource    ${CURDIR}/../libs/CrossSystem.resource
 - Get API Field 只用於回傳 200 的 GET 和頂層 JSON 欄位。其他明確指定的 HTTP 操作用 RequestsLibrary 的方法並指定 expected_status 與 timeout。保留 TLS 驗證。
 - Query Test Value 使用 Runner 預先配置的 SQLite，限一個 SELECT、一列一欄。動態值用 ? 佔位並逐一傳參數，不可拼接 SQL、寫入資料、要求或輸出資料庫路徑及帳密。
 - Check Cross System Value 逐字比對三個非空值。只有兩個來源時用 Should Be Equal As Strings。需等待入帳時只重試讀取及斷言，不要重送交易。
+- 若要驗證環境或套用驗收範本，改用 Resource    ${CURDIR}/../libs/Acceptance.resource，已包含上述跨系統工具。
+    Check API Field    ${url}    ${field}    ${expected}
+    Check API Against Database    ${url}    ${field}    ${sql}    ${id}
+    Verify Service Environment    ${health_url}    ${expected_env}
+  最後一項要求 HTTP 200 且 JSON 的 status 為 ok、environment 為指定環境。
 
 CAPTCHA 處理規則（當測試頁面可能出現圖形驗證碼時必須遵守）：
 - Settings 區塊額外匯入 CaptchaSolverLibrary（與 Browser library 並列）：
